@@ -236,6 +236,8 @@ Notable exception is `Step 7`.
 ## Navigation
 
 - ← Back to [Implementation Roadmap](../briefs/2026-06-12-implementation-roadmap.md)
+- → Implementation summary: [2026-06-12-01-milestone-1.md](2026-06-12-01-milestone-1.md)
+- → Commit message: [2026-06-12-01-milestone-1-commit-msg.md](2026-06-12-01-milestone-1-commit-msg.md)
 - → Master reference sections used: §1.1, §1.2, §2.1, §2.3, §3.4, §4.1, §4.2, §4.4, §7.1,
   §7.2, §12 (Phase 1/2 vectors and acceptance criteria)
   (`docs/dns-whitelist-proxy-master-reference.md`)

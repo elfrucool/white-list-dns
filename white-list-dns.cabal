@@ -15,8 +15,16 @@ common warnings
 library
     import:           warnings
     hs-source-dirs:   src
-    -- exposed-modules: add modules here as phases are implemented
-    build-depends:    base ^>=4.20.2.0
+    exposed-modules:
+        DNS.Builder
+        DNS.Listener.TCP
+        DNS.Listener.UDP
+        DNS.Parser
+        DNS.Pipeline
+    build-depends:
+        base        ^>=4.20.2.0,
+        bytestring  ^>=0.12.2.0,
+        network     >=3.1 && <3.3
     default-language: GHC2024
 
 executable white-list-dns
@@ -25,6 +33,7 @@ executable white-list-dns
     hs-source-dirs:   app
     build-depends:
         base              ^>=4.20.2.0,
+        network           >=3.1 && <3.3,
         white-list-dns
     default-language: GHC2024
 
@@ -35,6 +44,7 @@ test-suite white-list-dns-test
     hs-source-dirs:   test
     build-depends:
         base              ^>=4.20.2.0,
+        bytestring        ^>=0.12.2.0,
         white-list-dns,
         tasty             >=1.4,
         tasty-hunit       >=0.10,
