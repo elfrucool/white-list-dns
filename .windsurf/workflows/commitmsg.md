@@ -1,0 +1,1 @@
+/home/fru/src/haskell/white-list-dns/ai-context/skills/commitmsg/SKILL.md

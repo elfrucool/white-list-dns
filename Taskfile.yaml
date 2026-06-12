@@ -1,0 +1,17 @@
+version: "3"
+
+tasks:
+  clean:
+    cmd: cabal clean
+
+  build:
+    cmd: cabal build
+
+  test:
+    cmd: cabal test
+
+  run:
+    cmd: cabal run
+
+  fmt:
+    cmd: fourmolu --mode inplace $(find src app test -name '*.hs')

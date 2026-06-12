@@ -1,0 +1,42 @@
+cabal-version:      3.0
+name:               white-list-dns
+version:            0.1.0.0
+license:            MIT
+license-file:       LICENSE
+author:             elfrucool
+maintainer:         elfrucool@gmail.com
+category:           Network
+build-type:         Simple
+extra-doc-files:    CHANGELOG.md
+
+common warnings
+    ghc-options: -Wall
+
+library
+    import:           warnings
+    hs-source-dirs:   src
+    -- exposed-modules: add modules here as phases are implemented
+    build-depends:    base ^>=4.20.2.0
+    default-language: GHC2024
+
+executable white-list-dns
+    import:           warnings
+    main-is:          Main.hs
+    hs-source-dirs:   app
+    build-depends:
+        base              ^>=4.20.2.0,
+        white-list-dns
+    default-language: GHC2024
+
+test-suite white-list-dns-test
+    import:           warnings
+    type:             exitcode-stdio-1.0
+    main-is:          Main.hs
+    hs-source-dirs:   test
+    build-depends:
+        base              ^>=4.20.2.0,
+        white-list-dns,
+        tasty             >=1.4,
+        tasty-hunit       >=0.10,
+        tasty-quickcheck  >=0.10
+    default-language: GHC2024
