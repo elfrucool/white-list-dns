@@ -29,6 +29,8 @@ scope** of each step.
 
 ### Milestone 1 — Scaffolding: always-NXDOMAIN listener
 
+**Detailed plan**: [2026-06-12-01-milestone-1-plan.md](../sessions/2026-06-12-01-milestone-1-plan.md)
+
 A minimal running program that binds to a hard-coded local port and answers **every** UDP
 and TCP query with a well-formed NXDOMAIN response, regardless of content, as if no domain
 ever existed. No whitelist, no upstream, no configuration yet — this milestone is purely
