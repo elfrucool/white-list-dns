@@ -103,6 +103,10 @@ master reference's vectors, run it and confirm it fails (red), then implement un
 passes (green). Steps marked "scaffolding" (listeners, wiring) do not need tests per the
 roadmap's milestone scope.
 
+Unless otherise specified, production code should be in "library" source, i.e. in `./src`
+(see cabal file to understand what is the role of `./src` file).
+Notable exception is `Step 7`.
+
 ### Step 1 — `DNS.Parser`: header decoding
 
 - **Test first** (`test/Main.hs`): decode the **Q1** vector (master reference §12, 29 bytes,
