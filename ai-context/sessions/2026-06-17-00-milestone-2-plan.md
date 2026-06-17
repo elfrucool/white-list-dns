@@ -3,6 +3,7 @@
 **Status**: Planning complete, ready for implementation
 **Roadmap**: [Implementation Roadmap](../briefs/2026-06-12-implementation-roadmap.md) — see
 "Milestone 2 — Protocol completeness: error responses and EDNS(0) pass-through"
+**Implementation summary**: [2026-06-17-00-milestone-2.md](2026-06-17-00-milestone-2.md)
 
 ## Goal
 
@@ -377,7 +378,9 @@ From a second terminal, run the following `dig` commands and verify the response
 
 ```bash
 # 1. NXDOMAIN without EDNS (same as Milestone 1)
-dig @127.0.0.1 -p 15353 example.com
+#    +noedns is required: modern dig sends an EDNS(0) OPT by default,
+#    which would make this indistinguishable from scenario 2 below.
+dig @127.0.0.1 -p 15353 +noedns example.com
 # Expected: status: NXDOMAIN, ARCOUNT: 0
 
 # 2. NXDOMAIN with EDNS(0)
