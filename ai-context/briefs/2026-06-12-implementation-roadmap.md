@@ -48,6 +48,8 @@ RFC 1035 §4.1, §4.1.1, §4.1.2, §4.2.2; RFC 2308 §2.1 ("TYPE 3" no-SOA negat
 
 ### Milestone 2 — Protocol completeness: error responses and EDNS(0) pass-through
 
+**Detailed plan**: [2026-06-17-00-milestone-2-plan.md](../sessions/2026-06-17-00-milestone-2-plan.md)
+
 Same always-negative behaviour as Milestone 1, but now correct across the protocol's edge
 cases, so the program behaves like a well-formed DNS responder even before it has any
 policy to enforce.

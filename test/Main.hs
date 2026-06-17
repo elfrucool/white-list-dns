@@ -2,13 +2,16 @@
 
 module Main (main) where
 
-import DNS.Builder (buildNXDomain)
+import DNS.Builder (buildBADVERS, buildFORMERR, buildNOTIMP, buildNXDomain)
 import DNS.Parser
 import DNS.Pipeline (handleMessage)
+import Data.Bits (shiftR, (.&.))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
+import Data.Word (Word16, Word8)
 import Test.Tasty
 import Test.Tasty.HUnit
+import Test.Tasty.QuickCheck qualified as QC
 
 
 -- Test vectors (master reference §12)
@@ -85,6 +88,24 @@ r1nx =
     ]
 
 
+{- | The 11-byte EDNS(0) OPT echo (master reference §5.4), with the
+given EXTENDED-RCODE byte (0x00 normally, 0x01 for BADVERS).
+-}
+optBytes :: Word8 -> ByteString
+optBytes extRcode =
+  BS.pack [0x00, 0x00, 0x29, 0x04, 0xD0, extRcode, 0x00, 0x00, 0x00, 0x00, 0x00]
+
+
+-- | Q1E: Q1 with EDNS(0), ARCOUNT=1, OPT VERSION=0 (master reference §12).
+q1E :: ByteString
+q1E = BS.concat [BS.take 10 q1, BS.pack [0x00, 0x01], BS.drop 12 q1, optBytes 0x00]
+
+
+-- | NXDOMAIN response to Q1E: R1-NX with ARCOUNT=1 and the OPT echo appended.
+r1nxWithOpt :: ByteString
+r1nxWithOpt = BS.concat [BS.take 10 r1nx, BS.pack [0x00, 0x01], BS.drop 12 r1nx, optBytes 0x00]
+
+
 -- | A message shorter than 12 bytes (header truncated).
 shortMessage :: ByteString
 shortMessage = BS.take 11 q1
@@ -103,6 +124,72 @@ q1ReservedLabel =
   BS.concat [BS.take 12 q1, BS.singleton 0x47, BS.drop 13 q1]
 
 
+-- | Q1 with OPCODE set to 2 (header byte 2 = 0x11).
+q1Opcode2 :: ByteString
+q1Opcode2 = BS.concat [BS.take 2 q1, BS.singleton 0x11, BS.drop 3 q1]
+
+
+-- | NOTIMP response to 'q1Opcode2': OPCODE and RD copied, no OPT.
+notimpResponse :: ByteString
+notimpResponse = BS.concat [BS.take 2 q1Opcode2, BS.pack [0x91, 0x04], BS.drop 4 q1Opcode2]
+
+
+-- | Q1 with QDCOUNT set to 2 (header bytes 4-5 = 0x00 0x02).
+q1Qdcount2 :: ByteString
+q1Qdcount2 = BS.concat [BS.take 4 q1, BS.pack [0x00, 0x02], BS.drop 6 q1]
+
+
+{- | Q1E with QDCOUNT set to 2: still only one question on the wire,
+but the header lies about the count, so the additional section
+(and its OPT) is still where it's expected to be.
+-}
+q1EQdcount2 :: ByteString
+q1EQdcount2 = BS.concat [BS.take 4 q1E, BS.pack [0x00, 0x02], BS.drop 6 q1E]
+
+
+-- | FORMERR with no question echoed and no OPT (master reference §11 #10).
+formErrNoQuestion :: ByteString
+formErrNoQuestion =
+  BS.pack [0x12, 0x34, 0x81, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+
+
+-- | FORMERR with no question echoed, but the OPT carried over.
+formErrWithOpt :: ByteString
+formErrWithOpt =
+  BS.concat
+    [ BS.pack [0x12, 0x34, 0x81, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01]
+    , optBytes 0x00
+    ]
+
+
+-- | Q1E with a second OPT record appended and ARCOUNT bumped to 2.
+q1EDoubleOpt :: ByteString
+q1EDoubleOpt =
+  BS.concat [BS.take 10 q1, BS.pack [0x00, 0x02], BS.drop 12 q1, optBytes 0x00, optBytes 0x00]
+
+
+-- | Q1 with ANCOUNT set to 1 (header bytes 6-7), abnormal for a query.
+q1Ancount1 :: ByteString
+q1Ancount1 = BS.concat [BS.take 6 q1, BS.pack [0x00, 0x01], BS.drop 8 q1]
+
+
+-- | Q1E with the OPT VERSION byte (offset 35) set to 1.
+q1EVersion1 :: ByteString
+q1EVersion1 = BS.concat [BS.take 35 q1E, BS.singleton 0x01, BS.drop 36 q1E]
+
+
+{- | BADVERS response to 'q1EVersion1': question echoed, OPT
+EXTENDED-RCODE=0x01, VERSION reset to 0 (the proxy's own version).
+-}
+badversResponse :: ByteString
+badversResponse =
+  BS.concat
+    [ BS.pack [0x12, 0x34, 0x81, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01]
+    , BS.drop 12 q1
+    , optBytes 0x01
+    ]
+
+
 main :: IO ()
 main = defaultMain tests
 
@@ -114,6 +201,7 @@ tests =
     [ parserTests
     , builderTests
     , pipelineTests
+    , propertyTests
     ]
 
 
@@ -129,8 +217,10 @@ parserTests =
               Right pq -> do
                 pqId pq @?= 0x1234
                 pqRecursionDesired pq @?= True
-        , testCase "message shorter than 12 bytes -> Truncated" $
-            parseQuery shortMessage @?= Left Truncated
+                pqOpcode pq @?= 0
+                pqQdcount pq @?= 1
+        , testCase "message shorter than 12 bytes -> HeaderTruncated" $
+            parseQuery shortMessage @?= Left HeaderTruncated
         ]
     , testGroup
         "question decoding"
@@ -142,10 +232,59 @@ parserTests =
                 pqQType pq @?= 1
                 pqQClass pq @?= 1
                 pqQuestionEnd pq @?= 29
-        , testCase "12-byte header-only message, QDCOUNT=1 -> Truncated" $
-            parseQuery headerOnlyQDCount1 @?= Left Truncated
+        , testCase "12-byte header-only message, QDCOUNT=1 -> QuestionTruncated" $
+            parseQuery headerOnlyQDCount1 @?= Left QuestionTruncated
         , testCase "reserved label type (0x47) -> ReservedLabelType" $
             parseQuery q1ReservedLabel @?= Left ReservedLabelType
+        ]
+    , testGroup
+        "EDNS(0) OPT detection (scanAdditional)"
+        [ testCase "Q1E has OPT with payload size 1232, version 0" $
+            case parseQuery q1E of
+              Left err -> assertFailure ("Q1E should parse, got " <> show err)
+              Right pq ->
+                scanAdditional (pqRawMessage pq) (pqQuestionEnd pq) (pqAncount pq) (pqNscount pq) (pqArcount pq)
+                  @?= Right
+                    ( Just
+                        OptInfo
+                          { optPayloadSize = 1232
+                          , optVersion = 0
+                          , optExtRcode = 0
+                          , optDoBit = False
+                          }
+                    )
+        , testCase "Q1 (no OPT) -> Nothing" $
+            case parseQuery q1 of
+              Left err -> assertFailure ("Q1 should parse, got " <> show err)
+              Right pq ->
+                scanAdditional (pqRawMessage pq) (pqQuestionEnd pq) (pqAncount pq) (pqNscount pq) (pqArcount pq)
+                  @?= Right Nothing
+        , testCase "Q1E with VERSION=1 -> OptInfo with version 1" $
+            case parseQuery q1EVersion1 of
+              Left err -> assertFailure ("q1EVersion1 should parse, got " <> show err)
+              Right pq ->
+                scanAdditional (pqRawMessage pq) (pqQuestionEnd pq) (pqAncount pq) (pqNscount pq) (pqArcount pq)
+                  @?= Right
+                    ( Just
+                        OptInfo
+                          { optPayloadSize = 1232
+                          , optVersion = 1
+                          , optExtRcode = 0
+                          , optDoBit = False
+                          }
+                    )
+        , testCase "two OPT records -> MultipleOPT" $
+            case parseQuery q1EDoubleOpt of
+              Left err -> assertFailure ("q1EDoubleOpt should parse, got " <> show err)
+              Right pq ->
+                scanAdditional (pqRawMessage pq) (pqQuestionEnd pq) (pqAncount pq) (pqNscount pq) (pqArcount pq)
+                  @?= Left MultipleOPT
+        , testCase "ANCOUNT=1 in a query -> NonEmptyAnswerSection" $
+            case parseQuery q1Ancount1 of
+              Left err -> assertFailure ("q1Ancount1 should parse, got " <> show err)
+              Right pq ->
+                scanAdditional (pqRawMessage pq) (pqQuestionEnd pq) (pqAncount pq) (pqNscount pq) (pqArcount pq)
+                  @?= Left NonEmptyAnswerSection
         ]
     ]
 
@@ -157,11 +296,28 @@ builderTests =
     [ testCase "buildNXDomain Q1 == R1-NX" $
         case parseQuery q1 of
           Left err -> assertFailure ("Q1 should parse, got " <> show err)
-          Right pq -> buildNXDomain pq @?= r1nx
+          Right pq -> buildNXDomain pq Nothing @?= r1nx
     , testCase "R1-NX round-trips through parseQuery" $
         case parseQuery r1nx of
           Left err -> assertFailure ("R1-NX should parse, got " <> show err)
           Right _ -> pure ()
+    , testCase "buildNXDomain Q1E (with OPT) == R1-NX with OPT" $
+        case parseQuery q1E of
+          Left err -> assertFailure ("Q1E should parse, got " <> show err)
+          Right pq ->
+            buildNXDomain pq (Just (OptInfo 1232 0 0 False)) @?= r1nxWithOpt
+    , testCase "buildNOTIMP copies OPCODE and RD" $
+        case parseQuery q1Opcode2 of
+          Left err -> assertFailure ("q1Opcode2 should parse, got " <> show err)
+          Right pq -> buildNOTIMP pq Nothing @?= notimpResponse
+    , testCase "buildFORMERR with no OPT" $
+        buildFORMERR 0x1234 True Nothing @?= formErrNoQuestion
+    , testCase "buildFORMERR with OPT echoed" $
+        buildFORMERR 0x1234 True (Just (OptInfo 1232 0 0 False)) @?= formErrWithOpt
+    , testCase "buildBADVERS echoes question, OPT EXTENDED-RCODE=1" $
+        case parseQuery q1EVersion1 of
+          Left err -> assertFailure ("q1EVersion1 should parse, got " <> show err)
+          Right pq -> buildBADVERS pq @?= badversResponse
     ]
 
 
@@ -171,8 +327,127 @@ pipelineTests =
     "DNS.Pipeline"
     [ testCase "handleMessage Q1 == Just R1-NX" $
         handleMessage q1 @?= Just r1nx
+    , testCase "handleMessage Q1E == Just R1-NX with OPT" $
+        handleMessage q1E @?= Just r1nxWithOpt
     , testCase "handleMessage 11-byte garbage == Nothing" $
         handleMessage shortMessage @?= Nothing
-    , testCase "handleMessage Q1 with reserved label type == Nothing" $
-        handleMessage q1ReservedLabel @?= Nothing
+    , testCase "handleMessage 12-byte header-only == FORMERR, no question" $
+        handleMessage headerOnlyQDCount1 @?= Just formErrNoQuestion
+    , testCase "handleMessage Q1 with reserved label type == FORMERR, no question" $
+        handleMessage q1ReservedLabel @?= Just formErrNoQuestion
+    , testCase "handleMessage OPCODE=2 == NOTIMP" $
+        handleMessage q1Opcode2 @?= Just notimpResponse
+    , testCase "handleMessage QDCOUNT=2 == FORMERR, no question, no OPT" $
+        handleMessage q1Qdcount2 @?= Just formErrNoQuestion
+    , testCase "handleMessage QDCOUNT=2 with OPT == FORMERR with OPT echoed" $
+        handleMessage q1EQdcount2 @?= Just formErrWithOpt
+    , testCase "handleMessage double OPT == FORMERR, no question, no OPT" $
+        handleMessage q1EDoubleOpt @?= Just formErrNoQuestion
+    , testCase "handleMessage ANCOUNT=1 == FORMERR, no question, no OPT" $
+        handleMessage q1Ancount1 @?= Just formErrNoQuestion
+    , testCase "handleMessage EDNS VERSION=1 == BADVERS" $
+        handleMessage q1EVersion1 @?= Just badversResponse
+    ]
+
+
+-- Property-based tests (master reference §12 Phase 2's round-trip
+-- requirement and the OPT-echo/no-echo invariants).
+
+-- | A lowercase-ASCII DNS label, 1-10 octets.
+genLabel :: QC.Gen ByteString
+genLabel = do
+  n <- QC.choose (1, 10)
+  cs <- QC.vectorOf n (QC.choose ('a', 'z'))
+  pure (BS.pack (map (fromIntegral . fromEnum) cs))
+
+
+genLabels :: QC.Gen [ByteString]
+genLabels = do
+  n <- QC.choose (1, 3)
+  QC.vectorOf n genLabel
+
+
+word16BEBytes :: Word16 -> ByteString
+word16BEBytes w = BS.pack [fromIntegral (w `shiftR` 8), fromIntegral (w .&. 0xFF)]
+
+
+{- | Build a syntactically valid query message: 12-byte header,
+single question, and an optional EDNS(0) OPT (always version 0,
+so every generated query gets either NXDOMAIN or NXDOMAIN+OPT,
+never BADVERS — keeping the round-trip/echo properties simple).
+-}
+buildValidQuery :: Word16 -> Bool -> [ByteString] -> Word16 -> Word16 -> Maybe Word16 -> ByteString
+buildValidQuery qid rd labels qtype qclass mPayloadSize =
+  BS.concat
+    ( [ word16BEBytes qid
+      , BS.singleton (if rd then 0x01 else 0x00)
+      , BS.singleton 0x00
+      , word16BEBytes 1 -- QDCOUNT
+      , word16BEBytes 0 -- ANCOUNT
+      , word16BEBytes 0 -- NSCOUNT
+      , word16BEBytes arcount
+      , BS.concat (map labelBytes labels)
+      , BS.singleton 0x00 -- root label
+      , word16BEBytes qtype
+      , word16BEBytes qclass
+      ]
+        <> optPart
+    )
+ where
+  arcount = maybe 0 (const 1) mPayloadSize
+  labelBytes l = BS.singleton (fromIntegral (BS.length l)) <> l
+  optPart = case mPayloadSize of
+    Nothing -> []
+    Just payloadSize ->
+      [ BS.singleton 0x00 -- OPT NAME: root
+      , word16BEBytes 41 -- TYPE: OPT
+      , word16BEBytes payloadSize -- CLASS: payload size
+      , BS.singleton 0x00 -- TTL byte 1: EXTENDED-RCODE
+      , BS.singleton 0x00 -- TTL byte 2: VERSION=0
+      , word16BEBytes 0 -- TTL bytes 3-4: DO+Z
+      , word16BEBytes 0 -- RDLENGTH
+      ]
+
+
+genValidQuery :: QC.Gen ByteString
+genValidQuery = do
+  qid <- QC.arbitrary
+  rd <- QC.arbitrary
+  labels <- genLabels
+  qtype <- QC.elements [1, 2, 5, 15, 16, 28]
+  hasOpt <- QC.arbitrary
+  mPayloadSize <- if hasOpt then Just <$> QC.arbitrary else pure Nothing
+  pure (buildValidQuery qid rd labels qtype 1 mPayloadSize)
+
+
+-- | Force QDCOUNT (header bytes 4-5) to 2 in an otherwise-valid query.
+setQdcount2 :: ByteString -> ByteString
+setQdcount2 bs = BS.concat [BS.take 4 bs, BS.pack [0x00, 0x02], BS.drop 6 bs]
+
+
+word16At :: Int -> ByteString -> Word16
+word16At i bs = fromIntegral (BS.index bs i) * 256 + fromIntegral (BS.index bs (i + 1))
+
+
+propertyTests :: TestTree
+propertyTests =
+  testGroup
+    "Properties (master reference §12 Phase 2)"
+    [ QC.testProperty "every response round-trips through parseQuery" $
+        QC.forAll genValidQuery $ \bs ->
+          case handleMessage bs of
+            Nothing -> True
+            Just resp -> case parseQuery resp of
+              Right _ -> True
+              Left _ -> False
+    , QC.testProperty "FORMERR for QDCOUNT>1 never echoes a question" $
+        QC.forAll genValidQuery $ \bs ->
+          case handleMessage (setQdcount2 bs) of
+            Nothing -> True
+            Just resp -> word16At 4 resp == 0
+    , QC.testProperty "OPT is echoed iff the query carried one" $
+        QC.forAll genValidQuery $ \bs ->
+          case handleMessage bs of
+            Nothing -> True
+            Just resp -> (word16At 10 bs /= 0) == (word16At 10 resp /= 0)
     ]

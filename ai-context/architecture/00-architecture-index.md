@@ -5,13 +5,15 @@ These documents change infrequently and serve as authoritative sources.
 
 ## Architecture Documents
 
-| Document                                       | Purpose                                                |
-| ---------------------------------------------- | ------------------------------------------------------ |
-| [Domain Explanation](01-domain-explanation.md) | Core concepts & terminology — fill in for your project |
+| Document                                       | Purpose                                                 |
+| ---------------------------------------------- | ------------------------------------------------------- |
+| [Domain Explanation](01-domain-explanation.md) | Core concepts & terminology — fill in for your project  |
+| [Module Decisions](02-module-decisions.md)     | Why module boundaries/interfaces are shaped as they are |
 
 ## Quick Reference
 
 - **New to the project?** Start with [Domain Explanation](01-domain-explanation.md)
+- **Why is this module shaped this way?** See [Module Decisions](02-module-decisions.md)
 - **Wire-protocol details & RFC decisions?** See `docs/dns-whitelist-proxy-master-reference.md`
   (§1–§9 protocol, §10 phase map, §11 RFC ambiguity resolutions, §12 acceptance test vectors)
 

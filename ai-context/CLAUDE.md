@@ -135,6 +135,11 @@ This project maintains detailed context in the `ai-context/` directory.
 
 ## Workflow Best Practices
 
+Identify where and when you are:
+
+- Where you are: `pwd`, this will be helpful when executing commands
+- When you are (sometimes you need it), either `date -I` or just `date` if you need time too
+
 When creating any file whose name includes a date (sessions, TIL, plan files):
 
 - Run `date -I` immediately before creating the file to get the real current date

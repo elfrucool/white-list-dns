@@ -1,6 +1,15 @@
 version: "3"
 
 tasks:
+  default:
+    cmds:
+      - task: list
+    desc: Default task is to list all tasks
+
+  list:
+    desc: List available tasks
+    cmd: task --list-all
+
   clean:
     cmd: cabal clean
 

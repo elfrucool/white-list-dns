@@ -87,17 +87,17 @@ Key integration points:
 
 ## Implementation Phases (from `docs/dns-whitelist-proxy-master-reference.md` §10)
 
-| Phase | Component           | Status      |
-| ----- | ------------------- | ----------- |
-| 1     | Message parser      | not started |
-| 2     | NXDOMAIN builder    | not started |
-| 3     | UDP listener        | not started |
-| 4     | Whitelist loader    | not started |
-| 5     | Upstream forwarder  | not started |
-| 5b    | CNAME chaser (opt.) | not started |
-| 6     | EDNS(0) handler     | not started |
-| 7     | TCP listener        | not started |
-| 8     | Orchestrator/config | not started |
+| Phase | Component           | Status                                           |
+| ----- | ------------------- | ------------------------------------------------ |
+| 1     | Message parser      | done (question section + OPT detection)          |
+| 2     | NXDOMAIN builder    | done (incl. NOTIMP/FORMERR/BADVERS, milestone 2) |
+| 3     | UDP listener        | done (milestone 1)                               |
+| 4     | Whitelist loader    | not started                                      |
+| 5     | Upstream forwarder  | not started                                      |
+| 5b    | CNAME chaser (opt.) | not started                                      |
+| 6     | EDNS(0) handler     | done (detect/echo/BADVERS; milestone 2)          |
+| 7     | TCP listener        | done (milestone 1)                               |
+| 8     | Orchestrator/config | not started                                      |
 
 The master reference document (`docs/dns-whitelist-proxy-master-reference.md`) is the
 single source of truth for all wire-protocol decisions, including RFC ambiguity resolutions

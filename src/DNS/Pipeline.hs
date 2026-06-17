@@ -6,15 +6,85 @@ module DNS.Pipeline
   )
 where
 
-import DNS.Builder (buildNXDomain)
-import DNS.Parser (parseQuery)
+import DNS.Builder (buildBADVERS, buildFORMERR, buildNOTIMP, buildNXDomain)
+import DNS.Parser
+  ( OptInfo (optVersion)
+  , ParseError (HeaderTruncated)
+  , ParsedQuery (..)
+  , parseQuery
+  , readIdAndRd
+  , scanAdditional
+  )
 import Data.ByteString (ByteString)
+import Data.Word (Word16)
 
 
-{- | Decode a raw query message and build its NXDOMAIN response.
+{- | The proxy's response choice for a single query, decided by
+'decide' and turned into bytes by 'buildResponse'. Splitting these
+apart keeps the routing logic (which builder applies) separate
+from byte construction (how each builder lays out its bytes).
+-}
+data QueryDecision
+  = SendNXDomain ParsedQuery (Maybe OptInfo)
+  | SendNOTIMP ParsedQuery (Maybe OptInfo)
+  | {- | No question is ever echoed in a FORMERR (master reference
+    §11 #10), so this carries only the query's ID, RD bit, and
+    whatever OPT could be identified — never a full 'ParsedQuery'.
+    -}
+    SendFORMERR Word16 Bool (Maybe OptInfo)
+  | SendBADVERS ParsedQuery
 
-'Nothing' means the message could not be parsed and should be
-dropped (no response sent).
+
+{- | Decode a raw query message and build its response.
+
+'Nothing' means the message could not even be assigned an ID
+(shorter than the 12-byte header) and must be dropped silently;
+every other malformed or unsupported message now gets a parseable
+response (NOTIMP, FORMERR, or BADVERS) rather than being dropped.
 -}
 handleMessage :: ByteString -> Maybe ByteString
-handleMessage = either (const Nothing) (Just . buildNXDomain) . parseQuery
+handleMessage bs = buildResponse <$> decide bs
+
+
+decide :: ByteString -> Maybe QueryDecision
+decide bs = case parseQuery bs of
+  Left HeaderTruncated -> Nothing
+  Left _ ->
+    let (queryId, rd) = readIdAndRd bs
+     in Just (SendFORMERR queryId rd Nothing)
+  Right pq -> Just (decideFromQuery pq)
+
+
+{- | Route a successfully-parsed question to the right response,
+per master reference §3.1 (OPCODE), §3.2/§11 #10 (QDCOUNT), §3.4
+(ANCOUNT/NSCOUNT), and §5.1/§5.5 (OPT/BADVERS).
+-}
+decideFromQuery :: ParsedQuery -> QueryDecision
+decideFromQuery pq
+  | pqOpcode pq /= 0 = case optScan of
+      Left _ -> formerr Nothing
+      Right optInfo -> SendNOTIMP pq optInfo
+  | pqQdcount pq > 1 = case optScan of
+      Left _ -> formerr Nothing
+      Right optInfo -> formerr optInfo
+  | otherwise = case optScan of
+      Left _ -> formerr Nothing
+      Right (Just oi)
+        | optVersion oi /= 0 -> SendBADVERS pq
+      Right optInfo -> SendNXDomain pq optInfo
+ where
+  optScan =
+    scanAdditional
+      (pqRawMessage pq)
+      (pqQuestionEnd pq)
+      (pqAncount pq)
+      (pqNscount pq)
+      (pqArcount pq)
+  formerr = SendFORMERR (pqId pq) (pqRecursionDesired pq)
+
+
+buildResponse :: QueryDecision -> ByteString
+buildResponse (SendNXDomain pq optInfo) = buildNXDomain pq optInfo
+buildResponse (SendNOTIMP pq optInfo) = buildNOTIMP pq optInfo
+buildResponse (SendFORMERR queryId rd optInfo) = buildFORMERR queryId rd optInfo
+buildResponse (SendBADVERS pq) = buildBADVERS pq
