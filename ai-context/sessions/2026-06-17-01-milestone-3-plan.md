@@ -32,6 +32,9 @@ the exact same NXDOMAIN/FORMERR/NOTIMP/BADVERS behavior already implemented."
   not** be implemented now. Do not add a config flag, file path, or loader function
   "for later" — five lines added now that aren't needed yet violates the
   five-lines-today principle in spirit: write only what milestone 3 needs.
+  **UPDATE (2026-06-18)**: The roadmap has been updated — Milestone 5 (CNAME dynamic
+  allowlist) was removed, and the former Milestone 6 (configuration) is now
+  Milestone 5.
 - Query-name normalisation (master reference §2.5): lowercase ASCII `A`-`Z` only,
   leave all other octets untouched. The whitelist entries themselves are also
   normalized once, at the point they're turned into the matcher's internal
@@ -70,8 +73,10 @@ the exact same NXDOMAIN/FORMERR/NOTIMP/BADVERS behavior already implemented."
 
 - Whitelist file loading, parsing, validation, line-number diagnostics, BOM/CRLF
   handling (master reference §8.3, §8.5, §12 Phase 4's file-based acceptance
-  vectors) — all of this is Milestone 6. The hard-coded list lives directly in
-  `DNS.Whitelist` source.
+  vectors) — all of this is Milestone 6. **UPDATE (2026-06-18)**: The roadmap
+  has been updated — Milestone 5 (CNAME dynamic allowlist) was removed, and the
+  former Milestone 6 (configuration) is now Milestone 5. Where this document
+  mentions "Milestone 6" for configuration, it now refers to "Milestone 5".
 - The leading-dot ("suffix-only, excludes the bare name") entry syntax (§8.1) — no
   config syntax exists yet.
 - Wildcard patterns (§8.1 mode 3) — explicitly phase-2/out-of-scope in the master
@@ -79,7 +84,10 @@ the exact same NXDOMAIN/FORMERR/NOTIMP/BADVERS behavior already implemented."
 - Upstream forwarding (Milestone 4) — the "allowed" branch does not contact any
   upstream; it returns the SERVFAIL placeholder described above.
 - Hot reload (§8.6) — no file exists to reload.
-- Dynamic CNAME allowlist (§8.7, Milestone 5).
+- ~~Dynamic CNAME allowlist (§8.7, Milestone 5).~~ **UPDATE (2026-06-18)**:
+  Milestone 5 (CNAME dynamic allowlist) has been removed from the roadmap;
+  the former Milestone 6 (configuration) is now Milestone 5. DNS responses already
+  include CNAME target addresses, making the dynamic allowlist unnecessary.
 - Any change to the existing NOTIMP/FORMERR/BADVERS construction or routing logic
   — those gates run unchanged and unaffected by this milestone.
 
@@ -336,6 +344,9 @@ After implementation:
    Milestone 6 file-loading rewrite of this module's _internals_ should not need
    to change `DNS.Pipeline` at all), and why the suffix match operates on label
    lists rather than dotted strings (master reference §8.1's recommended
+   **UPDATE (2026-06-18)**: The roadmap has been updated — Milestone 5 (CNAME
+   dynamic allowlist) was removed, and the former Milestone 6 (configuration) is
+   now Milestone 5.
    formulation, already mirrored by the existing `pqQName :: [ByteString]`
    primitive — no new representation introduced).
 2. **`ai-context/architecture/00-architecture-index.md`**: add a pointer to

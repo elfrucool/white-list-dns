@@ -173,7 +173,9 @@ Notable exception is `Step 7`.
   do nothing and continue the loop. Choose a non-privileged hard-coded port (e.g. in the
   `5xxxx` range — document the chosen value in the module and in this plan's "Open
   questions" once decided) since binding port 53 typically requires elevated privileges;
-  configurability comes in Milestone 6.
+  configurability comes in Milestone 6. **UPDATE (2026-06-18)**: The roadmap has been
+  updated — Milestone 5 (CNAME dynamic allowlist) was removed, and the former
+  Milestone 6 (configuration) is now Milestone 5.
 - **Dependency note**: this requires the `network` package (`Network.Socket`,
   `Network.Socket.ByteString`), which is not yet in `white-list-dns.cabal`. **Discuss this
   addition with the user before editing the cabal file** — do not add it unilaterally, even

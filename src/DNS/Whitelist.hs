@@ -3,7 +3,7 @@
 {- | Pure whitelist matching: a hard-coded, normalized set of allowed
 names, matched against a query's label list by exact or
 suffix/subdomain match (master reference §8.1, §8.2). File-based
-loading is Milestone 6 — for now the allowed names live directly in
+loading is Milestone 5 — for now the allowed names live directly in
 this module's source.
 -}
 module DNS.Whitelist

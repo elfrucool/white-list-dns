@@ -109,30 +109,12 @@ criteria.
 
 References: master reference §3.6, §9; RFC 1035 §4.2.1, §7.2, §7.3; RFC 2181 §9.
 
-### Milestone 5 — CNAME dynamic allowlist (optional, config-gated, default off)
-
-Adds the optional "phase 5b" behaviour: read-only inspection of relayed answers for
-allowed queries to learn CNAME targets, so a direct follow-up query for an alias target of
-an allowed name isn't spuriously blocked. Disabled by default; when disabled, behaviour is
-byte-identical to Milestone 4.
-
-Covers: a TTL-bounded, in-memory dynamic allowlist populated from CNAME chains in relayed
-answers, chain-link validation so unrelated records can't seed the allowlist, and
-extending the Milestone 3 decision to also accept unexpired dynamic entries.
-
-Unit tests: chain-link validation, TTL/cap/floor expiry arithmetic, and dynamic-table
-lookup/eviction, exercised with crafted answer sections, checked against the master
-reference's §15.6 acceptance criteria.
-
-References: master reference §8.7, §15; RFC 1034 §3.6.2, §4.3.2 (3.a); RFC 2181 §5.4.1,
-§10.1; RFC 2308 §1.
-
-### Milestone 6 — Configuration and orchestration
+### Milestone 5 — Configuration and orchestration
 
 Ties everything together into the deployable proxy: every hard-coded value introduced in
-Milestones 1–5 (listening port, whitelist path, upstream addresses, timeout/retry counts,
-the dynamic-allowlist flag) becomes configurable via CLI flags and/or a config file, with
-documented defaults and clean startup failure on invalid configuration.
+Milestones 1–4 (listening port, whitelist path, upstream addresses, timeout/retry counts)
+becomes configurable via CLI flags and/or a config file, with documented defaults and
+clean startup failure on invalid configuration.
 
 Covers: configuration parsing and validation, default resolution, and startup
 diagnostics, wired into the components built in earlier milestones without changing their
@@ -141,7 +123,7 @@ behaviour.
 Unit tests: configuration parsing/validation logic, default resolution, and error
 diagnostics, checked against the master reference's Phase 8 acceptance criteria.
 
-References: master reference §10 (phase 8), §8.5, §15.3, §12 (Phase 8).
+References: master reference §10 (phase 8), §8.5, §12 (Phase 8).
 
 ## Related Documentation
 

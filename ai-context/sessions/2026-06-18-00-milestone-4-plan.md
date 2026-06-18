@@ -116,7 +116,10 @@ end-to-end against a real upstream, with SERVFAIL reserved for genuine upstream 
 **Explicitly out of scope (do not implement):**
 
 - Configuration of upstream addresses, timeouts, or retry counts (master reference §9.4,
-  Milestone 6) — these stay hardcoded per decision #6.
+  Milestone 6) — these stay hardcoded per decision #6. **UPDATE (2026-06-18)**:
+  The roadmap has been updated — Milestone 5 (CNAME dynamic allowlist) was removed,
+  and the former Milestone 6 (configuration) is now Milestone 5. Where this document
+  mentions "Milestone 6" for configuration, it now refers to "Milestone 5".
 - The "batting average" optimization of remembering the last-working upstream as the new
   first choice (master reference §9.4, described there as optional) — every query starts
   the attempt sequence at `U0` regardless of recent history. Do not add a `TVar` or any
@@ -126,7 +129,9 @@ end-to-end against a real upstream, with SERVFAIL reserved for genuine upstream 
   TC-triggered retry and close it after one response, per master reference §9.1 step 5's
   "close (or pool)" allowing either; pooling is not required and adds state this
   milestone doesn't need.
-- CNAME chasing / the dynamic allowlist (master reference §8.7, §15) — Milestone 5b.
+- ~~CNAME chasing / the dynamic allowlist (master reference §8.7, §15) — Milestone 5b.~~ **UPDATE (2026-06-18)**: Milestone 5 (CNAME dynamic allowlist) has been removed from the
+  roadmap because DNS responses already include CNAME target addresses, making this feature
+  unnecessary.
 - Any change to the NOTIMP/FORMERR/BADVERS/NXDOMAIN routing or construction logic for
   _blocked_ or malformed queries — those paths are untouched; only the previously-stubbed
   allowed-and-no-upstream-yet path changes.

@@ -23,4 +23,6 @@ tasks:
     cmd: cabal run
 
   fmt:
-    cmd: fourmolu --mode inplace $(find src app test -name '*.hs')
+    cmds:
+      - fourmolu --mode inplace $(find src app test -name '*.hs')
+      - dprint fmt .

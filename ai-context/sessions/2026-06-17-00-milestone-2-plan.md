@@ -44,7 +44,7 @@ Specifically this milestone adds:
   RR-frame skipping beyond the question)
 - Whitelist decision (Milestone 3)
 - Upstream forwarding (Milestone 4)
-- Configuration (Milestone 6)
+- Configuration (Milestone 6). **UPDATE (2026-06-18)**: The roadmap has been updated — Milestone 5 (CNAME dynamic allowlist) was removed, and the former Milestone 6 (configuration) is now Milestone 5.
 - QDCOUNT = 0 forwarding: the master reference §3.3 prescribes "forward verbatim upstream",
   but there is no upstream yet. QDCOUNT = 0 queries are legal (RFC 9619 §4 forbids
   treating them as FORMERR) so they fall into the current path: parse succeeds with an

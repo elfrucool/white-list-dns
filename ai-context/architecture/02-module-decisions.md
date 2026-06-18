@@ -152,9 +152,12 @@ The hard-coded entry list and the name-normalisation function are both
 internal. `DNS.Pipeline` calls `isAllowed (pqQName pq)` directly — it
 never normalises the QNAME itself, so the module is the single place
 that knows both "what's allowed" and "what counts as the same name."
-This means Milestone 6's rewrite to file-based loading only has to
-change `DNS.Whitelist`'s internals; `DNS.Pipeline`'s call site is
-unaffected as long as `isAllowed`'s type stays the same.
+This means ~~Milestone 6's~~ Milestone 5's rewrite to file-based loading
+only has to change `DNS.Whitelist`'s internals; `DNS.Pipeline`'s call
+site is unaffected as long as `isAllowed`'s type stays the same.
+**UPDATE (2026-06-18)**: The roadmap has been updated — Milestone 5
+(CNAME dynamic allowlist) was removed, and the former Milestone 6
+(configuration) is now Milestone 5.
 
 ## Whitelist suffix matching operates on label lists, not dotted strings
 

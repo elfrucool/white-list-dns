@@ -10,7 +10,7 @@ import DNS.Pipeline (handleMessage)
 import Network.Socket (PortNumber)
 
 
--- | Hard-coded for Milestone 1; configurability arrives in Milestone 6.
+-- | Hard-coded for Milestone 1; configurability arrives in Milestone 5.
 port :: PortNumber
 port = 15353
 
