@@ -25,6 +25,17 @@ Map one Haskell module per implementation phase (§10 of the master reference):
 Expose only the minimum surface from each module (black-box principle). Internal helpers
 belong in unexported functions or a `DNS.Internal.*` module that is not re-exported.
 
+## Project Layout
+
+- `src/` — all program logic, pure and effectful, anything that belongs in
+  the library and could be reused or tested independently of the executable.
+- `app/` — **hard rule**: CLI argument/flag parsing, configuration loading,
+  and wiring components together at startup only. No business logic here —
+  if `app/Main.hs` needs more than constructing values and calling into
+  `src/`-defined functions, that logic belongs in `src/`.
+- `test/` — all tests. No fixed structure is required; organize by feature
+  or phase as makes sense, doesn't need to mirror `src/`'s module layout.
+
 ## Key Library Choices
 
 - **`Data.ByteString` / `Data.ByteString.Strict`** — use `ByteString` everywhere for DNS wire
@@ -39,6 +50,15 @@ belong in unexported functions or a `DNS.Internal.*` module that is not re-expor
 
 Add dependencies to `white-list-dns.cabal` as each phase is implemented; do not add them
 speculatively.
+
+### Adding Dependencies & Language Extensions
+
+When an agent discovers, mid-task, that a new third-party library or a new
+`{-# LANGUAGE ... #-}` pragma is needed to proceed, it must stop and raise this
+with the user before writing any code that depends on it. This applies to
+genuinely new additions only — swapping or removing an existing
+dependency/pragma is not covered by this rule (use judgement). Once agreed,
+add the dependency/pragma as described above (don't add speculatively).
 
 ## Byte Parsing Patterns
 
@@ -75,6 +95,22 @@ readWord16BE bs i = fromIntegral (bs `index` i) `shiftL` 8
 - Every builder output should round-trip through the parser without error (property stated in
   §12 phase 2).
 - Use `tasty` + `tasty-hunit` as the test framework; add to `build-depends` in the test suite.
+- Code splits into two categories for testing purposes: **pure logic**
+  (e.g. `DNS.Parser`, `DNS.Builder`, `DNS.Whitelist`) and **effectful code**
+  (e.g. `DNS.Listener.*`, anything touching IO). Keep this split as a
+  convention — don't mix significant pure logic into effectful modules.
+- For pure logic with non-trivial edge cases, prefer property-based tests over
+  enumerating example cases by hand, _unless_ the property/generator needed
+  would itself be more complex than the logic being tested — in that case
+  plain example-based (`tasty-hunit`) tests are fine.
+- Use **QuickCheck** (`tasty-quickcheck`) for property-based testing — it's
+  already a declared dependency and already in use (see `propertyTests` in
+  `test/Main.hs` for the existing style/idioms to follow: `QC.Gen`,
+  `QC.forAll`, `QC.testProperty`).
+- For effectful code, mock the effect via a typeclass (or record-of-functions)
+  interface: production code uses the real IO-backed instance, tests inject a
+  fake/in-memory instance. Don't reach for full integration tests against real
+  sockets/IO as the default — reserve those for cases a mock can't cover.
 
 ## Error Handling
 
