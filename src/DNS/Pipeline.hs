@@ -6,7 +6,7 @@ module DNS.Pipeline
   )
 where
 
-import DNS.Builder (buildBADVERS, buildFORMERR, buildNOTIMP, buildNXDomain, buildServFail)
+import DNS.Builder (buildBADVERS, buildFORMERR, buildNOTIMP, buildNXDomain)
 import DNS.Parser
   ( OptInfo (optVersion)
   , ParseError (HeaderTruncated)
@@ -34,8 +34,17 @@ data QueryDecision
     -}
     SendFORMERR Word16 Bool (Maybe OptInfo)
   | SendBADVERS ParsedQuery
-  | -- | A whitelisted name: the placeholder SERVFAIL until Milestone 4 adds forwarding.
-    SendAllowedPlaceholder ParsedQuery (Maybe OptInfo)
+  | -- | A whitelisted name: forwarded to an upstream resolver (see 'Forward').
+    SendAllowed ParsedQuery (Maybe OptInfo)
+
+
+{- | The ability to resolve a whitelisted query against an upstream
+resolver, supplied by the caller (in production, a partial
+application of 'DNS.Forwarder.forward'). Kept abstract here so
+'DNS.Pipeline' depends only on this shape, not on 'DNS.Forwarder's
+'DNS.Forwarder.Transport'/ID-counter plumbing.
+-}
+type Forward = ParsedQuery -> Maybe OptInfo -> ByteString -> IO ByteString
 
 
 {- | Decode a raw query message and build its response.
@@ -45,8 +54,8 @@ data QueryDecision
 every other malformed or unsupported message now gets a parseable
 response (NOTIMP, FORMERR, or BADVERS) rather than being dropped.
 -}
-handleMessage :: ByteString -> Maybe ByteString
-handleMessage bs = buildResponse <$> decide bs
+handleMessage :: Forward -> ByteString -> IO (Maybe ByteString)
+handleMessage fwd bs = traverse (buildResponse fwd) (decide bs)
 
 
 decide :: ByteString -> Maybe QueryDecision
@@ -75,7 +84,7 @@ decideFromQuery pq
       Right (Just oi)
         | optVersion oi /= 0 -> SendBADVERS pq
       Right optInfo
-        | isAllowed (pqQName pq) -> SendAllowedPlaceholder pq optInfo
+        | isAllowed (pqQName pq) -> SendAllowed pq optInfo
         | otherwise -> SendNXDomain pq optInfo
  where
   optScan =
@@ -88,9 +97,9 @@ decideFromQuery pq
   formerr = SendFORMERR (pqId pq) (pqRecursionDesired pq)
 
 
-buildResponse :: QueryDecision -> ByteString
-buildResponse (SendNXDomain pq optInfo) = buildNXDomain pq optInfo
-buildResponse (SendNOTIMP pq optInfo) = buildNOTIMP pq optInfo
-buildResponse (SendFORMERR queryId rd optInfo) = buildFORMERR queryId rd optInfo
-buildResponse (SendBADVERS pq) = buildBADVERS pq
-buildResponse (SendAllowedPlaceholder pq optInfo) = buildServFail pq optInfo
+buildResponse :: Forward -> QueryDecision -> IO ByteString
+buildResponse _ (SendNXDomain pq optInfo) = pure (buildNXDomain pq optInfo)
+buildResponse _ (SendNOTIMP pq optInfo) = pure (buildNOTIMP pq optInfo)
+buildResponse _ (SendFORMERR queryId rd optInfo) = pure (buildFORMERR queryId rd optInfo)
+buildResponse _ (SendBADVERS pq) = pure (buildBADVERS pq)
+buildResponse fwd (SendAllowed pq optInfo) = fwd pq optInfo (pqRawMessage pq)

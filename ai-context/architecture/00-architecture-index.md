@@ -16,6 +16,9 @@ These documents change infrequently and serve as authoritative sources.
 - **Why is this module shaped this way?** See [Module Decisions](02-module-decisions.md)
 - **Wire-protocol details & RFC decisions?** See `docs/dns-whitelist-proxy-master-reference.md`
   (§1–§9 protocol, §10 phase map, §11 RFC ambiguity resolutions, §12 acceptance test vectors)
+- **Upstream resolver communication (forwarding, retries, TC/TCP fallback)?**
+  See master reference §9 (protocol sequence, ID handling, timeout/retry, upstream
+  addresses) and [Module Decisions](02-module-decisions.md)'s `DNS.Forwarder` entries
 - **Whitelist matching logic?** See master reference §8 (`DNS.Whitelist`'s
   exact/suffix matching rules and normalisation)
 

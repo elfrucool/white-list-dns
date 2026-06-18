@@ -91,6 +91,8 @@ pattern).
 
 ### Milestone 4 — Upstream forwarding: end-to-end resolution
 
+**Detailed plan**: [2026-06-18-00-milestone-4-plan.md](../sessions/2026-06-18-00-milestone-4-plan.md)
+
 The proxy becomes a fully functional resolver for whitelisted names: allowed queries are
 forwarded to a configured upstream resolver and the response is relayed back
 byte-transparently, while blocked names continue to receive NXDOMAIN.

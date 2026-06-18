@@ -5,7 +5,7 @@ Records design choices that aren't obvious from reading the code alone — the
 `01-domain-explanation.md` for the overall data flow and
 `docs/dns-whitelist-proxy-master-reference.md` for wire-protocol byte layouts.
 
-## `DNS.Pipeline`'s `handleMessage :: ByteString -> Maybe ByteString`
+## `DNS.Pipeline`'s `handleMessage :: ByteString -> IO (Maybe ByteString)`
 
 The listener modules (UDP/TCP) depend on exactly one function. `Nothing`
 means "drop, no response possible" (message shorter than the 12-byte
@@ -13,6 +13,16 @@ header — there's no ID to copy into a reply); `Just bytes` is always a
 complete, well-formed response. This keeps the listeners ignorant of DNS
 semantics entirely: they don't know what NXDOMAIN, FORMERR, or BADVERS are,
 only "send these bytes back, or don't."
+
+The contract was pure (`ByteString -> Maybe ByteString`) through Milestone
+3. Milestone 4 made it `IO` because the whitelisted-name path now calls
+`DNS.Forwarder.forward`, which does real socket I/O against an upstream
+resolver. `handleMessage` itself stays a thin `traverse` over `decide`
+(still pure) and `buildResponse` (now `QueryDecision -> IO ByteString`,
+but only `SendAllowed` actually performs effects — every other branch
+is `pure` over the existing pure builders). `DNS.Pipeline` only depends
+on a `Forward` function-shape alias, never on `DNS.Forwarder`'s
+`Transport`/`TVar` plumbing directly (see below).
 
 ## `QueryDecision` as an internal routing type
 
@@ -67,6 +77,74 @@ is reused (the proxy always advertises its own payload size and version 0
 regardless of what the client sent). Giving it a `ParsedQuery -> ByteString`
 signature instead of carrying an unused parameter keeps the type honest
 about what the function actually needs.
+
+## `SendAllowedPlaceholder` renamed to `SendAllowed`
+
+Through Milestone 3, this `QueryDecision` constructor always built a
+hardcoded SERVFAIL — "placeholder" named the gap honestly. Milestone 4
+made it forward to a real upstream resolver via `DNS.Forwarder.forward`,
+so the name no longer described a stub; it describes what the constructor
+actually means now ("this query is on the whitelist, resolve it for
+real"). SERVFAIL synthesis still exists, but only as `forward`'s fallback
+when every upstream attempt is exhausted — it's no longer the only
+outcome of this branch.
+
+## `DNS.Forwarder` hides upstream socket I/O behind a `Transport` record
+
+`DNS.Forwarder.forward` sends a whitelisted query to one of two hardcoded
+upstreams (8.8.8.8, 1.1.1.1), retrying per master reference §9.3 and
+escalating to TCP on a truncated (TC=1) UDP reply per §9.1. All of the
+actual `Network.Socket`/`Network.Socket.ByteString` calls are hidden
+behind `Transport { udpAttempt, tcpAttempt }`, a record-of-functions —
+the project's standard way of mocking an effect (see
+`HASKELL_GUIDELINES.md`). Production code uses `productionTransport`
+(real sockets); tests inject a scripted, `IORef`-backed fake `Transport`
+to exercise the retry/fallback/TC-bit sequencing without any network
+I/O or timing flakiness.
+
+## No shared pending-query table for upstream replies
+
+Each call to `forward` opens its own ephemeral UDP/TCP socket per
+upstream attempt (`connectUpstream`), rather than sharing one socket
+across all in-flight queries and demultiplexing replies by ID against a
+table. The OS already does this demultiplexing for free: a "connected"
+UDP socket only ever receives datagrams from the address it was
+connected to, and the OS picks a fresh ephemeral source port per socket.
+This sidesteps an entire class of state (a table that needs locking,
+expiry, and cleanup on timeout) that a shared-socket design would need,
+at the cost of one socket per attempt instead of one socket total —
+an acceptable trade given query volume expectations for this proxy.
+
+## The ID-rewrite counter is a `TVar Word16`, not a random ID
+
+Master reference §9.2 offers two strategies for the ID sent upstream:
+reuse the client's ID, or rewrite to something else. This project
+rewrites, but with a deterministic wrapping counter (`newIdCounter`,
+`nextRewriteId`) rather than a cryptographically random ID. The random-ID
+recommendation is chiefly an anti-spoofing measure — but the no-shared-
+pending-table design above already gets that benefit from the OS-assigned
+ephemeral source port on each per-query socket. The counter only needs
+to make the outgoing ID _distinct from the client's own ID_ (so a
+description of "is this reply addressed to my upstream query" can't be
+confused with "is this reply addressed to the client's original query"),
+not unpredictable. The counter is a `TVar` threaded explicitly from
+`app/Main.hs` through `DNS.Forwarder.forward`, never a top-level
+`unsafePerformIO` global — so the proxy has no implicit global state,
+and tests can seed/inspect a counter that's fully independent of any
+other test's.
+
+## `DNS.Framing` is a separate module from `DNS.Listener.TCP`
+
+The 2-byte big-endian length-prefix framing used on TCP (RFC 1035
+§4.2.2) is needed on both sides of this proxy: as a server framing
+client connections (`DNS.Listener.TCP`, since Milestone 1) and, from
+Milestone 4 on, as a client framing connections to upstream resolvers
+(`DNS.Forwarder.tcpAttempt`). Rather than duplicate `recvExactly`/
+length-prefix logic in both modules, it was extracted into its own
+module exposing just `recvFramed :: Socket -> IO (Maybe ByteString)`
+and `sendFramed :: Socket -> ByteString -> IO ()`. Neither caller needs
+to know it's shared; they just get a length-prefixed message off (or
+onto) any `Socket`.
 
 ## `DNS.Whitelist` exposes only `isAllowed :: [ByteString] -> Bool`
 
