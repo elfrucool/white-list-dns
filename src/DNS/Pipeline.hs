@@ -6,7 +6,7 @@ module DNS.Pipeline
   )
 where
 
-import DNS.Builder (buildBADVERS, buildFORMERR, buildNOTIMP, buildNXDomain)
+import DNS.Builder (buildBADVERS, buildFORMERR, buildNOTIMP, buildNXDomain, buildServFail)
 import DNS.Parser
   ( OptInfo (optVersion)
   , ParseError (HeaderTruncated)
@@ -15,6 +15,7 @@ import DNS.Parser
   , readIdAndRd
   , scanAdditional
   )
+import DNS.Whitelist (isAllowed)
 import Data.ByteString (ByteString)
 import Data.Word (Word16)
 
@@ -33,6 +34,8 @@ data QueryDecision
     -}
     SendFORMERR Word16 Bool (Maybe OptInfo)
   | SendBADVERS ParsedQuery
+  | -- | A whitelisted name: the placeholder SERVFAIL until Milestone 4 adds forwarding.
+    SendAllowedPlaceholder ParsedQuery (Maybe OptInfo)
 
 
 {- | Decode a raw query message and build its response.
@@ -71,7 +74,9 @@ decideFromQuery pq
       Left _ -> formerr Nothing
       Right (Just oi)
         | optVersion oi /= 0 -> SendBADVERS pq
-      Right optInfo -> SendNXDomain pq optInfo
+      Right optInfo
+        | isAllowed (pqQName pq) -> SendAllowedPlaceholder pq optInfo
+        | otherwise -> SendNXDomain pq optInfo
  where
   optScan =
     scanAdditional
@@ -88,3 +93,4 @@ buildResponse (SendNXDomain pq optInfo) = buildNXDomain pq optInfo
 buildResponse (SendNOTIMP pq optInfo) = buildNOTIMP pq optInfo
 buildResponse (SendFORMERR queryId rd optInfo) = buildFORMERR queryId rd optInfo
 buildResponse (SendBADVERS pq) = buildBADVERS pq
+buildResponse (SendAllowedPlaceholder pq optInfo) = buildServFail pq optInfo

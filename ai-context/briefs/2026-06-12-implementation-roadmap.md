@@ -70,6 +70,8 @@ RFC 3425 §3; RFC 6891 §6.1.1–§6.1.4, §6.2.3, §6.2.5, §7; RFC 9619 §4.
 
 ### Milestone 3 — Whitelist-based decision
 
+**Detailed plan**: [2026-06-17-01-milestone-3-plan.md](../sessions/2026-06-17-01-milestone-3-plan.md)
+
 Introduces the proxy's actual policy: a whitelist file loaded once at startup, with the
 normalisation and matching rules from the master reference, and a decision step that
 chooses between the "blocked" and "allowed" branches for each query.

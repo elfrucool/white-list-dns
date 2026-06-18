@@ -7,6 +7,7 @@ module DNS.Builder
   , buildNOTIMP
   , buildFORMERR
   , buildBADVERS
+  , buildServFail
   )
 where
 
@@ -148,6 +149,28 @@ buildBADVERS pq =
       <> word16BE 0x0001 -- ARCOUNT: OPT always present here
       <> questionEcho pq
       <> buildOPT 0x01 -- EXTENDED-RCODE upper 8 bits = 0x01
+
+
+{- | Build a SERVFAIL response: the placeholder for a whitelisted
+name until Milestone 4 adds upstream forwarding (master reference
+§9.1 step 6 — SERVFAIL is the proxy's own "should forward but
+can't" signal). Question is echoed since it parsed fine; OPT is
+echoed under the same rule as the other self-generated responses.
+-}
+buildServFail :: ParsedQuery -> Maybe OptInfo -> ByteString
+buildServFail pq optInfo =
+  toBytes $
+    word16BE (pqId pq)
+      <> word8 (0x80 .|. recursionDesiredBit pq)
+      <> word8 0x02 -- RA=0, Z=0, RCODE=2 (SERVFAIL)
+      <> word16BE 0x0001
+      <> word16BE 0x0000
+      <> word16BE 0x0000
+      <> word16BE arcount
+      <> questionEcho pq
+      <> optBuilder
+ where
+  (arcount, optBuilder) = optTail 0x00 optInfo
 
 
 recursionDesiredBit :: ParsedQuery -> Word8

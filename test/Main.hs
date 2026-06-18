@@ -2,9 +2,10 @@
 
 module Main (main) where
 
-import DNS.Builder (buildBADVERS, buildFORMERR, buildNOTIMP, buildNXDomain)
+import DNS.Builder (buildBADVERS, buildFORMERR, buildNOTIMP, buildNXDomain, buildServFail)
 import DNS.Parser
 import DNS.Pipeline (handleMessage)
+import DNS.Whitelist (isAllowed)
 import Data.Bits (shiftR, (.&.))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
@@ -106,6 +107,45 @@ r1nxWithOpt :: ByteString
 r1nxWithOpt = BS.concat [BS.take 10 r1nx, BS.pack [0x00, 0x01], BS.drop 12 r1nx, optBytes 0x00]
 
 
+{- | SERVFAIL placeholder response to Q1 (master reference §9.1 step
+6): same as R1-NX with the RCODE nibble changed from 3 to 2, since
+"example.com" is whitelisted by this milestone.
+-}
+r1ServFail :: ByteString
+r1ServFail = BS.concat [BS.take 3 r1nx, BS.singleton 0x02, BS.drop 4 r1nx]
+
+
+-- | SERVFAIL placeholder response to Q1E, with the OPT echoed.
+r1ServFailWithOpt :: ByteString
+r1ServFailWithOpt = BS.concat [BS.take 3 r1nxWithOpt, BS.singleton 0x02, BS.drop 4 r1nxWithOpt]
+
+
+{- | Q2: valid A/IN query for "notexample.com", same ID/flags as Q1.
+Not in the hard-coded whitelist — used to confirm non-whitelisted
+names still get NXDOMAIN unchanged by this milestone.
+-}
+q2 :: ByteString
+q2 =
+  BS.concat
+    [ BS.take 12 q1
+    , label "notexample"
+    , label "com"
+    , BS.singleton 0x00
+    , BS.pack [0x00, 0x01, 0x00, 0x01]
+    ]
+ where
+  label l = BS.singleton (fromIntegral (BS.length l)) <> l
+
+
+-- | NXDOMAIN response to Q2 (mirrors R1-NX's construction).
+r2nx :: ByteString
+r2nx =
+  BS.concat
+    [ BS.pack [0x12, 0x34, 0x81, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+    , BS.drop 12 q2
+    ]
+
+
 -- | A message shorter than 12 bytes (header truncated).
 shortMessage :: ByteString
 shortMessage = BS.take 11 q1
@@ -200,9 +240,38 @@ tests =
     "white-list-dns"
     [ parserTests
     , builderTests
+    , whitelistTests
     , pipelineTests
     , propertyTests
     ]
+
+
+whitelistTests :: TestTree
+whitelistTests =
+  testGroup
+    "DNS.Whitelist"
+    [ testGroup
+        "exact match"
+        [ testCase "example.com" $ isAllowed ["example", "com"] @?= True
+        , testCase "google.com" $ isAllowed ["google", "com"] @?= True
+        , testCase "haskell.org" $ isAllowed ["haskell", "org"] @?= True
+        , testCase "case-folded EXAMPLE.COM" $ isAllowed ["EXAMPLE", "COM"] @?= True
+        , testCase "notexample.com is not allowed" $ isAllowed ["notexample", "com"] @?= False
+        ]
+    , testGroup
+        "suffix/subdomain match"
+        [ testCase "www.example.com" $ isAllowed ["www", "example", "com"] @?= True
+        , testCase "api.google.com" $ isAllowed ["api", "google", "com"] @?= True
+        , testCase "www.haskell.org" $ isAllowed ["www", "haskell", "org"] @?= True
+        , testCase "evil.notexample.com is not allowed" $
+            isAllowed ["evil", "notexample", "com"] @?= False
+        ]
+    , QC.testProperty "any entry, extended with extra labels, is allowed" $
+        QC.forAll ((,) <$> QC.elements entries <*> genLabels) $ \(entry, extra) ->
+          isAllowed (extra <> entry)
+    ]
+ where
+  entries = [["example", "com"], ["google", "com"], ["haskell", "org"]]
 
 
 parserTests :: TestTree
@@ -318,6 +387,23 @@ builderTests =
         case parseQuery q1EVersion1 of
           Left err -> assertFailure ("q1EVersion1 should parse, got " <> show err)
           Right pq -> buildBADVERS pq @?= badversResponse
+    , testCase "buildServFail Q1 == R1-ServFail" $
+        case parseQuery q1 of
+          Left err -> assertFailure ("Q1 should parse, got " <> show err)
+          Right pq -> buildServFail pq Nothing @?= r1ServFail
+    , testCase "R1-ServFail round-trips through parseQuery" $
+        case parseQuery r1ServFail of
+          Left err -> assertFailure ("R1-ServFail should parse, got " <> show err)
+          Right _ -> pure ()
+    , testCase "buildServFail Q1E (with OPT) == R1-ServFail with OPT" $
+        case parseQuery q1E of
+          Left err -> assertFailure ("Q1E should parse, got " <> show err)
+          Right pq ->
+            buildServFail pq (Just (OptInfo 1232 0 0 False)) @?= r1ServFailWithOpt
+    , testCase "R1-ServFail with OPT round-trips through parseQuery" $
+        case parseQuery r1ServFailWithOpt of
+          Left err -> assertFailure ("R1-ServFail with OPT should parse, got " <> show err)
+          Right _ -> pure ()
     ]
 
 
@@ -325,17 +411,23 @@ pipelineTests :: TestTree
 pipelineTests =
   testGroup
     "DNS.Pipeline"
-    [ testCase "handleMessage Q1 == Just R1-NX" $
-        handleMessage q1 @?= Just r1nx
-    , testCase "handleMessage Q1E == Just R1-NX with OPT" $
-        handleMessage q1E @?= Just r1nxWithOpt
+    [ -- example.com is whitelisted by this milestone, so Q1/Q1E now
+      -- get the SERVFAIL placeholder instead of Milestones 1-2's NXDOMAIN.
+      testCase "handleMessage Q1 == Just R1-ServFail (example.com is whitelisted)" $
+        handleMessage q1 @?= Just r1ServFail
+    , testCase "handleMessage Q1E == Just R1-ServFail with OPT" $
+        handleMessage q1E @?= Just r1ServFailWithOpt
+    , testCase "handleMessage Q2 (notexample.com, not whitelisted) == Just R2-NX" $
+        handleMessage q2 @?= Just r2nx
     , testCase "handleMessage 11-byte garbage == Nothing" $
         handleMessage shortMessage @?= Nothing
     , testCase "handleMessage 12-byte header-only == FORMERR, no question" $
         handleMessage headerOnlyQDCount1 @?= Just formErrNoQuestion
     , testCase "handleMessage Q1 with reserved label type == FORMERR, no question" $
         handleMessage q1ReservedLabel @?= Just formErrNoQuestion
-    , testCase "handleMessage OPCODE=2 == NOTIMP" $
+    , -- OPCODE gate runs before the whitelist check, so even though
+      -- q1Opcode2's QNAME (example.com) is whitelisted, it still gets NOTIMP.
+      testCase "handleMessage OPCODE=2 == NOTIMP (gate beats whitelist)" $
         handleMessage q1Opcode2 @?= Just notimpResponse
     , testCase "handleMessage QDCOUNT=2 == FORMERR, no question, no OPT" $
         handleMessage q1Qdcount2 @?= Just formErrNoQuestion

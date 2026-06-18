@@ -67,3 +67,22 @@ is reused (the proxy always advertises its own payload size and version 0
 regardless of what the client sent). Giving it a `ParsedQuery -> ByteString`
 signature instead of carrying an unused parameter keeps the type honest
 about what the function actually needs.
+
+## `DNS.Whitelist` exposes only `isAllowed :: [ByteString] -> Bool`
+
+The hard-coded entry list and the name-normalisation function are both
+internal. `DNS.Pipeline` calls `isAllowed (pqQName pq)` directly — it
+never normalises the QNAME itself, so the module is the single place
+that knows both "what's allowed" and "what counts as the same name."
+This means Milestone 6's rewrite to file-based loading only has to
+change `DNS.Whitelist`'s internals; `DNS.Pipeline`'s call site is
+unaffected as long as `isAllowed`'s type stays the same.
+
+## Whitelist suffix matching operates on label lists, not dotted strings
+
+`isAllowed` takes `[ByteString]`, the same shape `DNS.Parser` already
+produces as `ParsedQuery`'s `pqQName`. Matching on whole labels (entry
+labels are a suffix of the query's labels) instead of comparing dotted
+strings avoids the literal-dot-in-a-label edge case entirely, and avoids
+introducing a second name representation alongside the one `DNS.Parser`
+already established.

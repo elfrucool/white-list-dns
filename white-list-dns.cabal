@@ -21,6 +21,7 @@ library
         DNS.Listener.UDP
         DNS.Parser
         DNS.Pipeline
+        DNS.Whitelist
     build-depends:
         base        ^>=4.20.2.0,
         bytestring  ^>=0.12.2.0,
