@@ -111,6 +111,24 @@ task docker-run CLI_ARGS="--config /etc/white-list-dns/white-list-dns.conf"
 
 The resulting image is minimal (binary only, based on `scratch`).
 
+## Windows cross-compilation
+
+Build Windows binaries from Linux using Docker + Wine:
+
+```sh
+# Build Windows executable (output: ./bin/white-list-dns.exe)
+task build-windows
+```
+
+This approach uses a Docker container with Wine to run the Windows version of GHC and Cabal, providing a clean, isolated environment for cross-compilation. The Windows binary will be statically linked and suitable for deployment on Windows systems.
+
+**Requirements:**
+- Docker (with ability to run containers)
+- ~2GB disk space for Docker image
+- Build time: ~10-20 minutes (first build), ~5 minutes (cached)
+
+For detailed setup and troubleshooting, see [`cross-compilation/windows/README.md`](./cross-compilation/windows/README.md).
+
 ## systemd deployment
 
 For a complete step-by-step walkthrough see
@@ -142,6 +160,7 @@ sudo systemctl enable --now white-list-dns
 | ------------------- | --------------------------------------------------------- |
 | `task build`        | Build and copy binary to `./bin/`                         |
 | `task build-static` | Statically linked binary to `./bin/white-list-dns-static` |
+| `task build-windows`| Windows binary using Docker + Wine cross-compilation      |
 | `task test`         | Run the test suite                                        |
 | `task run`          | `cabal run` (pass flags with `task run -- --flag`)        |
 | `task docker-build` | Build Docker image                                        |

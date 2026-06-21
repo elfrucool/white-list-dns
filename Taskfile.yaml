@@ -43,6 +43,13 @@ tasks:
     desc: Run the white-list-dns container (pass args via CLI_ARGS, e.g. CLI_ARGS="--help")
     cmd: docker run --rm -p 5353:53/udp -p 5353:53/tcp white-list-dns {{.CLI_ARGS}}
 
+  build-windows:
+    desc: Build Windows binary using Docker + Wine cross-compilation
+    cmds:
+      - ./cross-compilation/windows/build.sh
+    generates:
+      - ./bin/white-list-dns.exe
+
   fmt:
     cmds:
       - fourmolu --mode inplace $(find src app test -name '*.hs')
