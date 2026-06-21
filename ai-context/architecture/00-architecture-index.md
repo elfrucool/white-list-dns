@@ -21,6 +21,10 @@ These documents change infrequently and serve as authoritative sources.
   addresses) and [Module Decisions](02-module-decisions.md)'s `DNS.Forwarder` entries
 - **Whitelist matching logic?** See master reference §8 (`DNS.Whitelist`'s
   exact/suffix matching rules and normalisation)
+- **Configuration loading (config file, CLI flags, systemd)?** See
+  `docs/white-list-dns.conf.example`, `docs/white-list-dns.service`, and
+  [Module Decisions](02-module-decisions.md)'s `DNS.Config` entries
+  (Milestone 5)
 
 ## Relationship to Other Documentation
 

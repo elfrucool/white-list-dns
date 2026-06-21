@@ -1,0 +1,21 @@
+# white-list-dns sample configuration
+# Lines starting with # and blank lines are ignored.
+
+port = 53
+whitelist = ./whitelist.txt
+timeout-seconds = 2
+retries = 2
+
+# upstream is repeatable; first line is primary, the rest are fallbacks in
+# order. IPv4 addresses and hostnames use plain host:port. IPv6 addresses
+# must be bracketed so their own colons aren't mistaken for the host:port
+# separator.
+upstream = 8.8.8.8:53
+upstream = 1.1.1.1:53
+upstream = [2001:4860:4860::8888]:53
+upstream = [2606:4700:4700::1111]:53
+
+# Binding port 53 requires elevated privilege (root, or
+# CAP_NET_BIND_SERVICE on Linux — see white-list-dns.service in this same
+# directory). For local development without that privilege, override with
+# --port 15353 on the command line, or set port = 15353 here instead.

@@ -1,8 +1,8 @@
 {- | Upstream resolver communication for whitelisted queries (master
-reference §9, §3.6). 'forward' sends a query to one of two hardcoded
-upstreams, retries per §9.3, escalates to TCP on a truncated (TC=1)
-UDP reply per §9.1 step 5, and synthesizes SERVFAIL (reusing
-'DNS.Builder.buildServFail' unchanged) when every attempt is
+reference §9, §3.6). 'forward' sends a query to a configured list of
+upstreams, retries per a configured count, escalates to TCP on a
+truncated (TC=1) UDP reply per §9.1 step 5, and synthesizes SERVFAIL
+(reusing 'DNS.Builder.buildServFail' unchanged) when every attempt is
 exhausted.
 
 The actual socket I/O is hidden behind 'Transport', a
@@ -12,6 +12,7 @@ exercise the retry/fallback/TC sequencing without any network I/O.
 -}
 module DNS.Forwarder
   ( Transport (..)
+  , ForwarderConfig (..)
   , forward
   , newIdCounter
   , productionTransport
@@ -61,23 +62,33 @@ data Transport = Transport
   }
 
 
--- | The hardcoded upstream list (master reference §9.4): primary then fallback.
-upstreams :: [(HostName, PortNumber)]
-upstreams = [("8.8.8.8", 53), ("1.1.1.1", 53)]
-
-
-{- | Attempt order per master reference §9.3: try the other configured
-upstream before re-asking the same address (3 attempts total: U0, U1, U0).
+{- | The resolver tunables an operator configures (master reference §9.3,
+§9.4), bundled into one record since they're always supplied together
+from @app/Main.hs@'s loaded 'DNS.Config.Config'.
 -}
-attemptOrder :: [(HostName, PortNumber)]
-attemptOrder = case upstreams of
-  (u0 : u1 : _) -> [u0, u1, u0]
-  us -> us
+data ForwarderConfig = ForwarderConfig
+  { forwarderUpstreams :: [(HostName, PortNumber)]
+  -- ^ The configured upstream list, primary first (master reference §9.4).
+  , forwarderTimeoutMicros :: Int
+  {- ^ Per-attempt timeout in microseconds (master reference §9.3); read by
+  @app/Main.hs@ when constructing the 'Transport' passed to 'forward'.
+  -}
+  , forwarderRetries :: Int
+  {- ^ How many additional attempts to make after the first, before giving
+  up (master reference §9.3).
+  -}
+  }
 
 
--- | Per-attempt timeout (master reference §9.3): 2 seconds.
-attemptTimeoutMicros :: Int
-attemptTimeoutMicros = 2_000_000
+{- | Attempt order per master reference §9.3, generalized for an
+arbitrary-length upstream list: cycle through the configured upstreams in
+order, repeating from the start, for @retries + 1@ total attempts. For
+the historical 2-upstream, 2-retry case this reproduces the original
+@[U0, U1, U0]@ sequence. Assumes @upstreams@ is non-empty, which
+'DNS.Config' guarantees at load time.
+-}
+attemptOrder :: [(HostName, PortNumber)] -> Int -> [(HostName, PortNumber)]
+attemptOrder upstreams retries = take (retries + 1) (cycle upstreams)
 
 
 {- | Create the process-wide rewritten-ID counter (master reference §9.2
@@ -104,12 +115,20 @@ nextRewriteId counter = atomically $ do
 to relay to the client: either the upstream's (ID-restored) reply, or
 a synthesized SERVFAIL if every attempt is exhausted.
 -}
-forward :: TVar Word16 -> Transport -> ParsedQuery -> Maybe OptInfo -> ByteString -> IO ByteString
-forward idCounter transport pq optInfo queryBytes = do
+forward
+  :: TVar Word16
+  -> Transport
+  -> ForwarderConfig
+  -> ParsedQuery
+  -> Maybe OptInfo
+  -> ByteString
+  -> IO ByteString
+forward idCounter transport config pq optInfo queryBytes = do
   rewrittenId <- nextRewriteId idCounter
   let rewrittenQuery = writeId rewrittenId queryBytes
       isMatch = responseMatches rewrittenId pq
-  mReply <- attemptUpstreams transport rewrittenQuery isMatch attemptOrder
+      order = attemptOrder (forwarderUpstreams config) (forwarderRetries config)
+  mReply <- attemptUpstreams transport rewrittenQuery isMatch order
   pure $ case mReply of
     Just reply -> writeId (pqId pq) reply
     Nothing -> buildServFail pq optInfo
@@ -166,19 +185,20 @@ writeId newId bs = BL.toStrict (toLazyByteString (word16BE newId)) <> BS.drop 2 
 
 
 {- | The real 'Transport': talks to upstreams over actual UDP/TCP
-sockets via "Network.Socket".
+sockets via "Network.Socket", bounding each attempt by @timeoutMicros@
+(master reference §9.3, configurable per 'ForwarderConfig').
 -}
-productionTransport :: Transport
-productionTransport =
+productionTransport :: Int -> Transport
+productionTransport timeoutMicros =
   Transport
-    { udpAttempt = udpAttemptIO
-    , tcpAttempt = tcpAttemptIO
+    { udpAttempt = udpAttemptIO timeoutMicros
+    , tcpAttempt = tcpAttemptIO timeoutMicros
     }
 
 
-udpAttemptIO :: HostName -> PortNumber -> ByteString -> (ByteString -> Bool) -> IO (Maybe ByteString)
-udpAttemptIO host port query isMatch =
-  withTimeout attemptTimeoutMicros $
+udpAttemptIO :: Int -> HostName -> PortNumber -> ByteString -> (ByteString -> Bool) -> IO (Maybe ByteString)
+udpAttemptIO timeoutMicros host port query isMatch =
+  withTimeout timeoutMicros $
     bracket (connectUpstream Datagram host port) close $ \sock -> do
       NSB.sendAll sock query
       recvLoop sock
@@ -188,10 +208,10 @@ udpAttemptIO host port query isMatch =
     if isMatch msg then pure msg else recvLoop sock
 
 
-tcpAttemptIO :: HostName -> PortNumber -> ByteString -> IO (Maybe ByteString)
-tcpAttemptIO host port query = do
+tcpAttemptIO :: Int -> HostName -> PortNumber -> ByteString -> IO (Maybe ByteString)
+tcpAttemptIO timeoutMicros host port query = do
   result <-
-    withTimeout attemptTimeoutMicros $
+    withTimeout timeoutMicros $
       bracket (connectUpstream Stream host port) close $ \sock -> do
         sendFramed sock query
         recvFramed sock

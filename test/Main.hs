@@ -3,17 +3,21 @@
 module Main (main) where
 
 import Control.Concurrent.STM (newTVarIO)
+import Control.Exception (bracket)
 import DNS.Builder (buildBADVERS, buildFORMERR, buildNOTIMP, buildNXDomain, buildServFail)
-import DNS.Forwarder (Transport (..), forward, newIdCounter)
+import DNS.Config (CliArgs, Config (..), ConfigError (..), cliParserInfo, loadConfig)
+import DNS.Forwarder (ForwarderConfig (..), Transport (..), forward, newIdCounter)
 import DNS.Parser
 import DNS.Pipeline (handleMessage)
-import DNS.Whitelist (isAllowed)
+import DNS.Whitelist (Matcher, isAllowed, loadWhitelistFile, parseWhitelist)
 import Data.Bits (shiftR, (.&.), (.|.))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.IORef (IORef, modifyIORef, newIORef, readIORef, writeIORef)
 import Data.Word (Word16, Word8)
 import Network.Socket (HostName, PortNumber)
+import Options.Applicative (ParserResult (..), defaultPrefs, execParserPure)
+import System.Directory (getTemporaryDirectory, removeFile)
 import Test.Tasty
 import Test.Tasty.HUnit
 import Test.Tasty.QuickCheck qualified as QC
@@ -234,6 +238,55 @@ badversResponse =
     ]
 
 
+{- | The whitelist content backing 'testMatcher', mirroring the three
+hard-coded entries used before Milestone 5, plus a leading-dot
+suffix-only entry exercised by the "suffix-only" test group below.
+-}
+testWhitelistContent :: ByteString
+testWhitelistContent = "example.com\ngoogle.com\nhaskell.org\n.allowed.org\n"
+
+
+testMatcher :: Matcher
+testMatcher = case parseWhitelist "test-whitelist" testWhitelistContent of
+  Right m -> m
+  Left err -> error ("test whitelist content should parse, got " <> show err)
+
+
+testIsAllowed :: [ByteString] -> Bool
+testIsAllowed = isAllowed testMatcher
+
+
+-- | Mirrors the upstream/timeout/retry values hard-coded before Milestone 5.
+testForwarderConfig :: ForwarderConfig
+testForwarderConfig =
+  ForwarderConfig
+    { forwarderUpstreams = [("8.8.8.8", 53), ("1.1.1.1", 53)]
+    , forwarderTimeoutMicros = 2_000_000
+    , forwarderRetries = 2
+    }
+
+
+-- | Parse argv with 'cliParserInfo', failing the test on any parse failure.
+parseCliArgs :: [String] -> CliArgs
+parseCliArgs args = case execParserPure defaultPrefs cliParserInfo args of
+  Success cliArgs -> cliArgs
+  _ -> error ("test CLI args should parse, got: " <> show args)
+
+
+-- | Write @contents@ to a fresh file under the given name, run @action@, then remove it.
+withConfigFile :: String -> String -> (FilePath -> IO a) -> IO a
+withConfigFile name contents action =
+  bracket
+    ( do
+        dir <- getTemporaryDirectory
+        let path = dir <> "/white-list-dns-test-" <> name <> ".conf"
+        writeFile path contents
+        pure path
+    )
+    removeFile
+    action
+
+
 main :: IO ()
 main = defaultMain tests
 
@@ -247,7 +300,129 @@ tests =
     , whitelistTests
     , pipelineTests
     , forwarderTests
+    , configTests
     , propertyTests
+    ]
+
+
+configTests :: TestTree
+configTests =
+  testGroup
+    "DNS.Config"
+    [ testCase "config file alone, no CLI overrides"
+        $ withConfigFile
+          "happy"
+          ( "port = 5300\n"
+              <> "whitelist = /etc/white-list-dns/whitelist.txt\n"
+              <> "upstream = 8.8.8.8:53\n"
+              <> "upstream = 1.1.1.1:53\n"
+              <> "timeout-seconds = 3\n"
+              <> "retries = 2\n"
+          )
+        $ \path -> do
+          result <- loadConfig (parseCliArgs ["--config", path])
+          result
+            @?= Right
+              Config
+                { configPort = 5300
+                , configWhitelistPath = "/etc/white-list-dns/whitelist.txt"
+                , configUpstreams = [("8.8.8.8", 53), ("1.1.1.1", 53)]
+                , configTimeoutSeconds = 3
+                , configRetries = 2
+                }
+    , testCase "comments, blank lines, and extra '=' whitespace are ignored"
+        $ withConfigFile
+          "comments"
+          ( "# a comment\n"
+              <> "\n"
+              <> "port=5300\n"
+              <> "  whitelist  =  /etc/wl.txt  \n"
+              <> "upstream = 9.9.9.9:53\n"
+              <> "timeout-seconds = 1\n"
+              <> "retries = 0\n"
+          )
+        $ \path -> do
+          result <- loadConfig (parseCliArgs ["--config", path])
+          fmap configWhitelistPath result @?= Right "/etc/wl.txt"
+    , testCase "bracketed IPv6 upstream parses host without brackets, port separately"
+        $ withConfigFile
+          "ipv6"
+          ( "port = 53\n"
+              <> "whitelist = /etc/wl.txt\n"
+              <> "upstream = [::1]:53\n"
+              <> "timeout-seconds = 1\n"
+              <> "retries = 0\n"
+          )
+        $ \path -> do
+          result <- loadConfig (parseCliArgs ["--config", path])
+          fmap configUpstreams result @?= Right [("::1", 53)]
+    , testCase "CLI --port overrides the config file's port"
+        $ withConfigFile
+          "port-override"
+          ( "port = 5300\n"
+              <> "whitelist = /etc/wl.txt\n"
+              <> "upstream = 9.9.9.9:53\n"
+              <> "timeout-seconds = 1\n"
+              <> "retries = 0\n"
+          )
+        $ \path -> do
+          result <- loadConfig (parseCliArgs ["--config", path, "--port", "5353"])
+          fmap configPort result @?= Right 5353
+    , testCase "CLI --upstream replaces, not merges, the config file's upstream list"
+        $ withConfigFile
+          "upstream-override"
+          ( "port = 53\n"
+              <> "whitelist = /etc/wl.txt\n"
+              <> "upstream = 8.8.8.8:53\n"
+              <> "upstream = 1.1.1.1:53\n"
+              <> "timeout-seconds = 1\n"
+              <> "retries = 0\n"
+          )
+        $ \path -> do
+          result <- loadConfig (parseCliArgs ["--config", path, "--upstream", "9.9.9.9:53"])
+          fmap configUpstreams result @?= Right [("9.9.9.9", 53)]
+    , testCase "missing config file -> Left naming the path" $ do
+        result <- loadConfig (parseCliArgs ["--config", "/nonexistent/white-list-dns.conf"])
+        result @?= Left (ConfigFileUnreadable "/nonexistent/white-list-dns.conf")
+    , testCase "unknown key -> Left naming the file and line" $
+        withConfigFile "unknown-key" "port = 53\nbogus = nope\n" $ \path -> do
+          result <- loadConfig (parseCliArgs ["--config", path])
+          result @?= Left (ConfigFileInvalidLine path 2 "unknown config key: bogus")
+    , testCase "malformed line (no '=') -> Left naming the file and line" $
+        withConfigFile "malformed-line" "port 53\n" $ \path -> do
+          result <- loadConfig (parseCliArgs ["--config", path])
+          result @?= Left (ConfigFileInvalidLine path 1 "expected 'key = value'")
+    , testCase "invalid port value -> Left naming the file and line" $
+        withConfigFile "bad-port" "port = 99999\n" $ \path -> do
+          result <- loadConfig (parseCliArgs ["--config", path])
+          result @?= Left (ConfigFileInvalidLine path 1 "invalid port (expected 1-65535): \"99999\"")
+    , testCase "missing required key (no port anywhere) -> Left ConfigMissingKey"
+        $ withConfigFile
+          "missing-port"
+          ( "whitelist = /etc/wl.txt\n"
+              <> "upstream = 9.9.9.9:53\n"
+              <> "timeout-seconds = 1\n"
+              <> "retries = 0\n"
+          )
+        $ \path -> do
+          result <- loadConfig (parseCliArgs ["--config", path])
+          result @?= Left (ConfigMissingKey "port")
+    , testCase "the shipped docs/white-list-dns.conf.example loads and matches its documented defaults" $ do
+        result <- loadConfig (parseCliArgs ["--config", "docs/white-list-dns.conf.example"])
+        result
+          @?= Right
+            Config
+              { configPort = 53
+              , configWhitelistPath = "./whitelist.txt"
+              , configUpstreams =
+                  [ ("8.8.8.8", 53)
+                  , ("1.1.1.1", 53)
+                  , ("2001:4860:4860::8888", 53)
+                  , ("2606:4700:4700::1111", 53)
+                  ]
+              , configTimeoutSeconds = 2
+              , configRetries = 2
+              }
     ]
 
 
@@ -257,26 +432,55 @@ whitelistTests =
     "DNS.Whitelist"
     [ testGroup
         "exact match"
-        [ testCase "example.com" $ isAllowed ["example", "com"] @?= True
-        , testCase "google.com" $ isAllowed ["google", "com"] @?= True
-        , testCase "haskell.org" $ isAllowed ["haskell", "org"] @?= True
-        , testCase "case-folded EXAMPLE.COM" $ isAllowed ["EXAMPLE", "COM"] @?= True
-        , testCase "notexample.com is not allowed" $ isAllowed ["notexample", "com"] @?= False
+        [ testCase "example.com" $ testIsAllowed ["example", "com"] @?= True
+        , testCase "google.com" $ testIsAllowed ["google", "com"] @?= True
+        , testCase "haskell.org" $ testIsAllowed ["haskell", "org"] @?= True
+        , testCase "case-folded EXAMPLE.COM" $ testIsAllowed ["EXAMPLE", "COM"] @?= True
+        , testCase "notexample.com is not allowed" $ testIsAllowed ["notexample", "com"] @?= False
         ]
     , testGroup
         "suffix/subdomain match"
-        [ testCase "www.example.com" $ isAllowed ["www", "example", "com"] @?= True
-        , testCase "api.google.com" $ isAllowed ["api", "google", "com"] @?= True
-        , testCase "www.haskell.org" $ isAllowed ["www", "haskell", "org"] @?= True
+        [ testCase "www.example.com" $ testIsAllowed ["www", "example", "com"] @?= True
+        , testCase "api.google.com" $ testIsAllowed ["api", "google", "com"] @?= True
+        , testCase "www.haskell.org" $ testIsAllowed ["www", "haskell", "org"] @?= True
         , testCase "evil.notexample.com is not allowed" $
-            isAllowed ["evil", "notexample", "com"] @?= False
+            testIsAllowed ["evil", "notexample", "com"] @?= False
         ]
-    , QC.testProperty "any entry, extended with extra labels, is allowed" $
+    , testGroup
+        "leading-dot suffix-only entry (.allowed.org)"
+        [ testCase "allowed.org itself is NOT allowed" $
+            testIsAllowed ["allowed", "org"] @?= False
+        , testCase "api.allowed.org is allowed" $
+            testIsAllowed ["api", "allowed", "org"] @?= True
+        ]
+    , QC.testProperty "any plain entry, extended with extra labels, is allowed" $
         QC.forAll ((,) <$> QC.elements entries <*> genLabels) $ \(entry, extra) ->
-          isAllowed (extra <> entry)
+          testIsAllowed (extra <> entry)
+    , testGroup
+        "loadWhitelistFile / parseWhitelist (master reference §12 Phase 4)"
+        [ testCase "a trailing dot is equivalent to no trailing dot" $
+            case parseWhitelist "t" "example.com.\n" of
+              Left err -> assertFailure ("expected Right, got " <> show err)
+              Right m -> isAllowed m ["example", "com"] @?= True
+        , testCase "CRLF line endings + leading UTF-8 BOM load identically" $
+            case parseWhitelist "t" (bom <> "example.com\r\n") of
+              Left err -> assertFailure ("expected Right, got " <> show err)
+              Right m -> isAllowed m ["example", "com"] @?= True
+        , testCase "an empty label (bad..entry.com) is rejected, naming the line" $
+            case parseWhitelist "t" "example.com\nbad..entry.com\n" of
+              Left err -> show err @?= "WhitelistInvalidEntry \"t\" 2 \"empty label (e.g. consecutive dots)\""
+              Right _ -> assertFailure "expected Left"
+        , testCase "missing file -> Left naming the path" $ do
+            result <- loadMissingFile
+            case result of
+              Left err -> show err @?= "WhitelistFileUnreadable \"/nonexistent/path/whitelist.txt\""
+              Right _ -> assertFailure "expected Left"
+        ]
     ]
  where
   entries = [["example", "com"], ["google", "com"], ["haskell", "org"]]
+  bom = BS.pack [0xEF, 0xBB, 0xBF]
+  loadMissingFile = loadWhitelistFile "/nonexistent/path/whitelist.txt"
 
 
 parserTests :: TestTree
@@ -431,49 +635,55 @@ pipelineTests =
       forwarding behavior is covered by 'forwarderTests' below.
       -}
       testCase "handleMessage Q1 relays whatever the forwarder returns" $ do
-        result <- handleMessage (\_ _ _ -> pure r1ServFail) q1
+        result <- handleMessage testIsAllowed (\_ _ _ -> pure r1ServFail) q1
         result @?= Just r1ServFail
     , testCase "handleMessage Q1E relays whatever the forwarder returns" $ do
-        result <- handleMessage (\_ _ _ -> pure r1ServFailWithOpt) q1E
+        result <- handleMessage testIsAllowed (\_ _ _ -> pure r1ServFailWithOpt) q1E
         result @?= Just r1ServFailWithOpt
     , testCase "handleMessage Q2 (notexample.com, not whitelisted) == Just R2-NX" $ do
-        result <- handleMessage unusedForward q2
+        result <- handleMessage testIsAllowed unusedForward q2
         result @?= Just r2nx
     , testCase "handleMessage 11-byte garbage == Nothing" $ do
-        result <- handleMessage unusedForward shortMessage
+        result <- handleMessage testIsAllowed unusedForward shortMessage
         result @?= Nothing
     , testCase "handleMessage 12-byte header-only == FORMERR, no question" $ do
-        result <- handleMessage unusedForward headerOnlyQDCount1
+        result <- handleMessage testIsAllowed unusedForward headerOnlyQDCount1
         result @?= Just formErrNoQuestion
     , testCase "handleMessage Q1 with reserved label type == FORMERR, no question" $ do
-        result <- handleMessage unusedForward q1ReservedLabel
+        result <- handleMessage testIsAllowed unusedForward q1ReservedLabel
         result @?= Just formErrNoQuestion
     , -- OPCODE gate runs before the whitelist check, so even though
       -- q1Opcode2's QNAME (example.com) is whitelisted, it still gets NOTIMP.
       testCase "handleMessage OPCODE=2 == NOTIMP (gate beats whitelist)" $ do
-        result <- handleMessage unusedForward q1Opcode2
+        result <- handleMessage testIsAllowed unusedForward q1Opcode2
         result @?= Just notimpResponse
     , testCase "handleMessage QDCOUNT=2 == FORMERR, no question, no OPT" $ do
-        result <- handleMessage unusedForward q1Qdcount2
+        result <- handleMessage testIsAllowed unusedForward q1Qdcount2
         result @?= Just formErrNoQuestion
     , testCase "handleMessage QDCOUNT=2 with OPT == FORMERR with OPT echoed" $ do
-        result <- handleMessage unusedForward q1EQdcount2
+        result <- handleMessage testIsAllowed unusedForward q1EQdcount2
         result @?= Just formErrWithOpt
     , testCase "handleMessage double OPT == FORMERR, no question, no OPT" $ do
-        result <- handleMessage unusedForward q1EDoubleOpt
+        result <- handleMessage testIsAllowed unusedForward q1EDoubleOpt
         result @?= Just formErrNoQuestion
     , testCase "handleMessage ANCOUNT=1 == FORMERR, no question, no OPT" $ do
-        result <- handleMessage unusedForward q1Ancount1
+        result <- handleMessage testIsAllowed unusedForward q1Ancount1
         result @?= Just formErrNoQuestion
     , testCase "handleMessage EDNS VERSION=1 == BADVERS" $ do
-        result <- handleMessage unusedForward q1EVersion1
+        result <- handleMessage testIsAllowed unusedForward q1EVersion1
         result @?= Just badversResponse
     , testCase "handleMessage Q1 forwards via DNS.Forwarder.forward and relays the upstream reply" $ do
         idCounter <- newIdCounter
         let upstreamReply = makeReply 0x0000 False q1
         (transport, _, _) <- fakeTransport [UdpReply upstreamReply] []
-        result <- handleMessage (forward idCounter transport) q1
+        result <- handleMessage testIsAllowed (forward idCounter transport testForwarderConfig) q1
         result @?= Just (makeReply 0x1234 False q1)
+    , testCase "two different IsAllowed predicates disagree on the same query" $ do
+        let alwaysForward _ _ _ = pure r1ServFail
+        allowAllResult <- handleMessage (const True) alwaysForward q2
+        allowNoneResult <- handleMessage (const False) unusedForward q2
+        allowAllResult @?= Just r1ServFail
+        allowNoneResult @?= Just r2nx
     ]
 
 
@@ -566,7 +776,7 @@ forwarderTests =
           idCounter <- newIdCounter
           let reply = makeReply 0x0000 False q1
           (transport, udpCallsRef, tcpCallsRef) <- fakeTransport [UdpReply reply] []
-          result <- forward idCounter transport pq Nothing q1
+          result <- forward idCounter transport testForwarderConfig pq Nothing q1
           result @?= makeReply (pqId pq) False q1
           udpCalls <- readIORef udpCallsRef
           length udpCalls @?= 1
@@ -577,7 +787,7 @@ forwarderTests =
           idCounter <- newIdCounter
           let reply = makeReply 0x0000 False q1
           (transport, udpCallsRef, _) <- fakeTransport [UdpTimeout, UdpReply reply] []
-          result <- forward idCounter transport pq Nothing q1
+          result <- forward idCounter transport testForwarderConfig pq Nothing q1
           result @?= makeReply (pqId pq) False q1
           udpCalls <- readIORef udpCallsRef
           udpCalls @?= [("8.8.8.8", 53), ("1.1.1.1", 53)]
@@ -585,7 +795,7 @@ forwarderTests =
         withQ1Parsed $ \pq -> do
           idCounter <- newIdCounter
           (transport, udpCallsRef, _) <- fakeTransport [UdpTimeout, UdpTimeout, UdpTimeout] []
-          result <- forward idCounter transport pq Nothing q1
+          result <- forward idCounter transport testForwarderConfig pq Nothing q1
           result @?= buildServFail pq Nothing
           udpCalls <- readIORef udpCallsRef
           udpCalls @?= [("8.8.8.8", 53), ("1.1.1.1", 53), ("8.8.8.8", 53)]
@@ -595,7 +805,7 @@ forwarderTests =
           let wrongReply = makeMismatchedReply 0x0000 q1
               rightReply = makeReply 0x0000 False q1
           (transport, udpCallsRef, _) <- fakeTransport [UdpReply wrongReply, UdpReply rightReply] []
-          result <- forward idCounter transport pq Nothing q1
+          result <- forward idCounter transport testForwarderConfig pq Nothing q1
           result @?= makeReply (pqId pq) False q1
           udpCalls <- readIORef udpCallsRef
           length udpCalls @?= 2
@@ -605,7 +815,7 @@ forwarderTests =
           let truncatedReply = makeReply 0x0000 True q1
               tcpReply = makeReply 0x0000 False q1
           (transport, udpCallsRef, tcpCallsRef) <- fakeTransport [UdpReply truncatedReply] [TcpReply tcpReply]
-          result <- forward idCounter transport pq Nothing q1
+          result <- forward idCounter transport testForwarderConfig pq Nothing q1
           result @?= makeReply (pqId pq) False q1
           udpCalls <- readIORef udpCallsRef
           tcpCalls <- readIORef tcpCallsRef
@@ -617,7 +827,7 @@ forwarderTests =
               wouldMatchOnRetry = makeReply 0x0001 False q1
           (transport, udpCallsRef, tcpCallsRef) <-
             fakeTransport [UdpReply truncatedReply, UdpReply wouldMatchOnRetry] [TcpTimeout]
-          result <- forward idCounter transport pq Nothing q1
+          result <- forward idCounter transport testForwarderConfig pq Nothing q1
           result @?= buildServFail pq Nothing
           udpCalls <- readIORef udpCallsRef
           length udpCalls @?= 1
@@ -628,14 +838,14 @@ forwarderTests =
           idCounter <- newIdCounter
           let reply = makeReply 0x0000 False q1
           (transport, _, tcpCallsRef) <- fakeTransport [UdpReply reply] []
-          _ <- forward idCounter transport pq Nothing q1
+          _ <- forward idCounter transport testForwarderConfig pq Nothing q1
           tcpCalls <- readIORef tcpCallsRef
           tcpCalls @?= []
     , testCase "outgoing ID is rewritten, original ID restored on the relayed reply" $
         withQ1Parsed $ \pq -> do
           idCounter <- newIdCounter
           (transport, sentIdsRef) <- echoingTransport
-          result <- forward idCounter transport pq Nothing q1
+          result <- forward idCounter transport testForwarderConfig pq Nothing q1
           sentIds <- readIORef sentIdsRef
           sentIds @?= [0x0000]
           BS.take 2 result @?= BS.take 2 q1
@@ -643,8 +853,8 @@ forwarderTests =
         withQ1Parsed $ \pq -> do
           idCounter <- newTVarIO 65535
           (transport, sentIdsRef) <- echoingTransport
-          _ <- forward idCounter transport pq Nothing q1
-          _ <- forward idCounter transport pq Nothing q1
+          _ <- forward idCounter transport testForwarderConfig pq Nothing q1
+          _ <- forward idCounter transport testForwarderConfig pq Nothing q1
           sentIds <- readIORef sentIdsRef
           sentIds @?= [65535, 0]
     , QC.testProperty "each forwarded query gets a rewritten ID distinct from the previous" $
@@ -653,8 +863,8 @@ forwarderTests =
             withQ1ParsedIO $ \pq -> do
               idCounter <- newTVarIO start
               (transport, sentIdsRef) <- echoingTransport
-              _ <- forward idCounter transport pq Nothing q1
-              _ <- forward idCounter transport pq Nothing q1
+              _ <- forward idCounter transport testForwarderConfig pq Nothing q1
+              _ <- forward idCounter transport testForwarderConfig pq Nothing q1
               sentIds <- readIORef sentIdsRef
               pure (sentIds == [start, start + 1])
     ]
@@ -780,7 +990,7 @@ propertyTests =
     [ QC.testProperty "every response round-trips through parseQuery" $
         QC.forAll genValidQuery $ \bs ->
           QC.ioProperty $ do
-            mResp <- handleMessage placeholderForward bs
+            mResp <- handleMessage testIsAllowed placeholderForward bs
             pure $ case mResp of
               Nothing -> True
               Just resp -> case parseQuery resp of
@@ -789,14 +999,14 @@ propertyTests =
     , QC.testProperty "FORMERR for QDCOUNT>1 never echoes a question" $
         QC.forAll genValidQuery $ \bs ->
           QC.ioProperty $ do
-            mResp <- handleMessage placeholderForward (setQdcount2 bs)
+            mResp <- handleMessage testIsAllowed placeholderForward (setQdcount2 bs)
             pure $ case mResp of
               Nothing -> True
               Just resp -> word16At 4 resp == 0
     , QC.testProperty "OPT is echoed iff the query carried one" $
         QC.forAll genValidQuery $ \bs ->
           QC.ioProperty $ do
-            mResp <- handleMessage placeholderForward bs
+            mResp <- handleMessage testIsAllowed placeholderForward bs
             pure $ case mResp of
               Nothing -> True
               Just resp -> (word16At 10 bs /= 0) == (word16At 10 resp /= 0)

@@ -2,23 +2,36 @@ module Main (main) where
 
 import Control.Concurrent (forkIO)
 import Control.Monad (void)
-import DNS.Forwarder (newIdCounter, productionTransport)
+import DNS.Config (Config (..), cliParserInfo, loadConfig, renderConfigError)
+import DNS.Forwarder (ForwarderConfig (..), newIdCounter, productionTransport)
 import DNS.Forwarder qualified as Forwarder
 import DNS.Listener.TCP (runTCP)
 import DNS.Listener.UDP (runUDP)
 import DNS.Pipeline (handleMessage)
-import Network.Socket (PortNumber)
-
-
--- | Hard-coded for Milestone 1; configurability arrives in Milestone 5.
-port :: PortNumber
-port = 15353
+import DNS.Whitelist (isAllowed, loadWhitelistFile, renderWhitelistError)
+import Options.Applicative (execParser)
+import System.Exit (die)
 
 
 main :: IO ()
 main = do
-  putStrLn $ "White-list DNS server, listening on port (TCP/UDP):" <> show port
+  cliArgs <- execParser cliParserInfo
+  config <- either (die . renderConfigError) pure =<< loadConfig cliArgs
+  matcher <- either (die . renderWhitelistError) pure =<< loadWhitelistFile (configWhitelistPath config)
+
+  putStrLn $ "White-list DNS server, listening on port (TCP/UDP): " <> show (configPort config)
+
   idCounter <- newIdCounter
-  let handler = handleMessage (Forwarder.forward idCounter productionTransport)
-  void (forkIO (runUDP port handler))
-  runTCP port handler
+  let forwarderConfig =
+        ForwarderConfig
+          { forwarderUpstreams = configUpstreams config
+          , forwarderTimeoutMicros = configTimeoutSeconds config * 1_000_000
+          , forwarderRetries = configRetries config
+          }
+      transport = productionTransport (forwarderTimeoutMicros forwarderConfig)
+      handler =
+        handleMessage
+          (isAllowed matcher)
+          (Forwarder.forward idCounter transport forwarderConfig)
+  void (forkIO (runUDP (configPort config) handler))
+  runTCP (configPort config) handler

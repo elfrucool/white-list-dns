@@ -1,0 +1,13 @@
+# white-list-dns sample whitelist
+# Lines starting with # and blank lines are ignored.
+#
+# Each remaining line is one allowed name. A name matches a query
+# exactly, or as a subdomain of it (e.g. "example.com" below also
+# allows "www.example.com", "api.example.com", etc.).
+#
+# These three entries are the names that were hard-coded directly in
+# DNS.Whitelist's source through Milestone 4, before the whitelist
+# became a file loaded at startup.
+example.com
+google.com
+haskell.org

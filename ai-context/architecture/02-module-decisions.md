@@ -146,18 +146,90 @@ and `sendFramed :: Socket -> ByteString -> IO ()`. Neither caller needs
 to know it's shared; they just get a length-prefixed message off (or
 onto) any `Socket`.
 
-## `DNS.Whitelist` exposes only `isAllowed :: [ByteString] -> Bool`
+## `DNS.Whitelist` loads a `Matcher` from a file once at startup
 
-The hard-coded entry list and the name-normalisation function are both
-internal. `DNS.Pipeline` calls `isAllowed (pqQName pq)` directly — it
-never normalises the QNAME itself, so the module is the single place
-that knows both "what's allowed" and "what counts as the same name."
-This means ~~Milestone 6's~~ Milestone 5's rewrite to file-based loading
-only has to change `DNS.Whitelist`'s internals; `DNS.Pipeline`'s call
-site is unaffected as long as `isAllowed`'s type stays the same.
-**UPDATE (2026-06-18)**: The roadmap has been updated — Milestone 5
-(CNAME dynamic allowlist) was removed, and the former Milestone 6
-(configuration) is now Milestone 5.
+Through Milestone 4, `DNS.Whitelist` exposed only a hard-coded
+`isAllowed :: [ByteString] -> Bool` over three baked-in entries.
+Milestone 5 replaced this with `loadWhitelistFile :: FilePath -> IO
+(Either WhitelistError Matcher)` (line-oriented: `#` comments, blank
+lines, CRLF/BOM tolerance, leading-dot subdomain-only entries) and
+`isAllowed :: Matcher -> [ByteString] -> Bool`. There is no reload —
+the `Matcher` loaded at startup lives for the process's lifetime
+(see `DNS.Pipeline`'s `IsAllowed` entry below for how it reaches the
+rest of the pipeline). `app/Main.hs` calls `loadWhitelistFile` once and
+`die`s with a file+line diagnostic (`renderWhitelistError`) on any
+parse failure, the same "load-or-refuse" posture as `DNS.Config`.
+
+## `DNS.Pipeline` takes an `IsAllowed` predicate as a parameter, not an import
+
+Before Milestone 5, `DNS.Pipeline` imported `DNS.Whitelist.isAllowed`
+directly and called it on the QNAME. Once the whitelist became a value
+loaded once at startup (rather than a hard-coded module-level list),
+`DNS.Pipeline` needed that loaded `Matcher` threaded in from outside —
+but it shouldn't have to import `DNS.Whitelist`'s `Matcher` type to do
+so. `type IsAllowed = [ByteString] -> Bool` names the predicate shape;
+`decide`/`decideFromQuery`/`handleMessage` all take one as their first
+argument. In production, `app/Main.hs` builds it as a partial
+application of `isAllowed` to the loaded `Matcher`; tests pass in
+whatever predicate (`const True`, `const False`, a small in-memory
+`Matcher`) the test needs — `DNS.Pipeline` never depends on
+`DNS.Whitelist` at all anymore. Mirrors the existing `Forward` alias
+convention for the forwarding side of the same module.
+
+## `DNS.Forwarder`'s upstream/timeout/retry tunables are bundled into `ForwarderConfig`
+
+Through Milestone 4, `upstreams`, `attemptOrder`, and
+`attemptTimeoutMicros` were hard-coded module-level bindings (2
+upstreams, a hard-coded `[U0, U1, U0]` attempt order). Milestone 5 made
+all three operator-configurable, bundled into one `ForwarderConfig`
+record (`forwarderUpstreams`, `forwarderTimeoutMicros`,
+`forwarderRetries`) passed as a single extra parameter to `forward` —
+not three bare positional arguments, which would have pushed `forward`
+past 7 positional parameters and obscured that these three values are
+always supplied together, from one loaded `DNS.Config.Config`.
+`attemptOrder` generalized to an arbitrary-length upstream list: cycle
+through the configured upstreams in order, repeating from the start,
+for `retries + 1` total attempts (`take (retries + 1) (cycle
+upstreams)`) — the old 2-upstream, 2-retry `[U0, U1, U0]` sequence is
+just this rule's `retries = 2`, 2-upstream special case.
+`forwarderTimeoutMicros` is read by `app/Main.hs` (to build the
+`Transport` passed to `forward`), not by `forward` itself — it lives on
+the record anyway for single-source-of-truth cohesion with the other
+two fields, all sourced from the same `Config`.
+
+## `DNS.Config`: a mandatory config file plus CLI overrides, merged once at startup
+
+Milestone 5 made every value hard-coded through Milestone 4 (listening
+port, whitelist path, upstream list, timeout, retry count) operator-
+configurable. `DNS.Config` defines `Config` (the fully-resolved,
+validated result) and `loadConfig :: CliArgs -> IO (Either ConfigError
+Config)`, which reads a `key = value` config file (`#` comments, blank
+lines ignored, `upstream` repeatable in priority order), merges in any
+CLI flag overrides (CLI wins field-by-field; `--upstream`, if given at
+all, **replaces** the file's entire upstream list rather than merging
+with it), and validates that every field ended up present — a value
+missing from both the file and the CLI is a load-time failure naming
+the missing key, never a silent default. There is no third
+"built-in-default" layer: the `--config` flag is mandatory, and
+`docs/white-list-dns.conf.example`'s values are _documented_ defaults
+for operators to copy, not defaults the code falls back to.
+
+The CLI is built with `optparse-applicative`. `app/Main.hs` calls
+`execParser`; the test suite calls `execParserPure` against the same
+`cliParserInfo` to test CLI/file merging without touching argv. The
+library itself (not just `app/`) depends on `optparse-applicative`,
+since `DNS.Config` builds the parser — keeping the whole config story
+(record, file parser, CLI parser, merge, validate) self-contained in
+one module was judged more valuable than confining the dependency to
+`app/`. An IPv6 upstream
+literal uses bracket notation (`[host]:port`, RFC 3986 §3.2.2-style)
+to disambiguate the address's own colons from the `host:port`
+separator — unambiguous IPv4/hostname values just split on the
+rightmost `:`. Error reporting mirrors `DNS.Whitelist`'s posture
+exactly: a `ConfigError` names the file and line number
+(`ConfigFileInvalidLine`) or the specific missing key
+(`ConfigMissingKey`), rendered by `renderConfigError` for `app/Main.hs`
+to `die` with.
 
 ## Whitelist suffix matching operates on label lists, not dotted strings
 

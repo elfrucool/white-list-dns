@@ -111,6 +111,8 @@ References: master reference §3.6, §9; RFC 1035 §4.2.1, §7.2, §7.3; RFC 218
 
 ### Milestone 5 — Configuration and orchestration
 
+**Detailed plan**: [2026-06-19-00-milestone-5-plan.md](../sessions/2026-06-19-00-milestone-5-plan.md)
+
 Ties everything together into the deployable proxy: every hard-coded value introduced in
 Milestones 1–4 (listening port, whitelist path, upstream addresses, timeout/retry counts)
 becomes configurable via CLI flags and/or a config file, with documented defaults and

@@ -1,0 +1,24 @@
+[Unit]
+Description=Whitelist-filtering DNS proxy
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/white-list-dns --config /etc/white-list-dns/white-list-dns.conf
+Restart=on-failure
+
+# Bind to a privileged port (e.g. 53) without running as root: grant only
+# the one capability needed, drop everything else, and run as a
+# dedicated unprivileged user.
+User=white-list-dns
+Group=white-list-dns
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+
+# There is no ExecReload= or SIGHUP handler: the config file and the
+# whitelist file are both read once at startup. Applying a change to
+# either requires `systemctl restart white-list-dns`.
+
+[Install]
+WantedBy=multi-user.target
