@@ -14,3 +14,7 @@ node_modules/
 
 # haskell
 dist-newstyle/
+
+# local test config
+etc/
+

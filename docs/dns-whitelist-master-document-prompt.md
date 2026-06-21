@@ -1,5 +1,18 @@
 # Agent 2 Prompt — DNS Whitelist Server: RFC Research & Master Reference Document
 
+## Table of Contents
+
+- [Your Role](#your-role)
+- [Project Description](#project-description)
+- [RFCs to Read](#rfcs-to-read)
+- [What to Extract from Each RFC](#what-to-extract-from-each-rfc)
+- [Expected Output: The Master Reference Document](#expected-output-the-master-reference-document)
+- [Output Rules](#output-rules)
+- [Constraints](#constraints)
+- [Deliverable](#deliverable)
+
+---
+
 ## Your Role
 
 You are a technical research agent. Your sole task in this session is to read a specific set of

@@ -11,16 +11,37 @@ tasks:
     cmd: task --list-all
 
   clean:
-    cmd: cabal clean
+    cmds:
+      - rm -rvf ./bin/
+      - cabal clean
 
   build:
-    cmd: cabal build
+    cmds:
+      - mkdir -p bin
+      - cabal build exe:white-list-dns
+      - cp $(cabal list-bin exe:white-list-dns) bin/white-list-dns
 
   test:
     cmd: cabal test
 
   run:
-    cmd: cabal run
+    desc: Run the binary (pass flags via CLI_ARGS, e.g. task run -- --help)
+    cmd: cabal run exe:white-list-dns -- {{.CLI_ARGS}}
+
+  build-static:
+    desc: Build a statically linked binary into ./bin/
+    cmds:
+      - mkdir -p bin
+      - cabal build --ghc-options="-optl-static -optl-pthread" exe:white-list-dns
+      - cp $(cabal list-bin exe:white-list-dns) bin/white-list-dns-static
+
+  docker-build:
+    desc: Build a Docker image with a statically linked binary (uses musl inside Alpine)
+    cmd: docker build -t white-list-dns .
+
+  docker-run:
+    desc: Run the white-list-dns container (pass args via CLI_ARGS, e.g. CLI_ARGS="--help")
+    cmd: docker run --rm -p 5353:53/udp -p 5353:53/tcp white-list-dns {{.CLI_ARGS}}
 
   fmt:
     cmds:
