@@ -85,6 +85,7 @@ Based on [cross-compile-hs-wine](https://git.usebox.net/cross-compile-hs-wine/):
 #### Overview
 
 Use containers to provide either:
+
 - Windows build environment (Windows containers)
 - Linux environment with cross-compilation toolchain
 
@@ -174,6 +175,7 @@ extra-prog-path: <msys-dir>\<environment>\bin <msys-dir>\usr\bin
 ```
 
 Where:
+
 - `<msys-dir>`: MSYS2 installation directory (usually `C:\msys64`)
 - `<environment>`: MINGW64 or CLANG64 (depending on GHC version)
 
@@ -322,6 +324,73 @@ tasks:
 1. **Migrate to ghc-toolchain** (when ready)
 2. **Optimize for multiple targets**
 3. **Simplify build process**
+
+## Appendix: LLVM-Backend Cross-Compilation (Explored, Not Adopted)
+
+**Date explored**: 2026-06-24
+**Conclusion**: Does not change the recommended approach. Wine-based compilation
+(above) remains the plan.
+
+### The idea
+
+Instead of running native Windows GHC under Wine, could we compile Haskell to
+LLVM IR on Linux and then cross-compile that IR to a Windows target — the way
+LLVM-based toolchains let you retarget bitcode for other platforms?
+
+### Why it doesn't work as a shortcut
+
+GHC's `-fllvm` flag does not produce a target-agnostic intermediate
+representation. It only swaps GHC's final codegen step — Cmm → LLVM IR → `opt`
+→ `llc` → object code — in place of GHC's native code generator (NCG). The
+LLVM IR it emits already bakes in target-specific assumptions from the GHC
+that produced it: GHC's custom calling convention (`ghccc`), word size, and
+platform ABI. IR emitted by a Linux-targeting GHC cannot be redirected to
+`x86_64-w64-mingw32` with `llc -target`; to get IR that actually targets
+Windows, GHC itself still has to be **built as a cross-compiler** for that
+triple, with its RTS and boot libraries (`base`, `network`, `Win32`, etc.)
+built for Windows. The LLVM IR is a side effect of that cross-compiled GHC,
+not a substitute for building one.
+
+So this is not a third path distinct from "native cross-compilation" — it's a
+variant of it, using LLVM as the codegen backend instead of NCG.
+
+### Why the variant exists
+
+GHC issue #18143 (cited above) is specifically about the **NCG** breaking for
+Windows cross-compilation due to RTS header handling. Building a cross GHC
+with `-fllvm` is a known workaround for that specific bug. NixOS/nixpkgs has
+pursued this (PR #59865): "almost capable of building GHC as an x86-64 Windows
+cross compiler... it just needs to use LLVM," producing binaries that run on
+Windows 10 and make basic FFI calls, though it still fails for 32-bit i686
+targets. zw3rk's cross-compilation pipeline writeups describe the same
+LLVM-backend route for Haskell cross targets generally.
+
+### Comparison with Wine-based compilation
+
+|                                                                      | Docker + Wine (adopted)                            | Nix + LLVM-backend cross-compile                                                                            |
+| -------------------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| GHC used                                                             | Official prebuilt **Windows** GHC, run under Wine  | Self-built cross-compiling GHC targeting mingw32                                                            |
+| Avoids GHC #18143?                                                   | Yes — never touches NCG cross-compilation          | Partially — works around the NCG-specific bug, but stays in the same fragile cross-compiler-build territory |
+| Setup complexity                                                     | Docker image + GHCup-in-Wine (already implemented) | Nix flake, `pkgsCross.mingwW64`, version-pinned, manual fixups for Win32/hsc2hs                             |
+| Maintenance burden                                                   | Low — widely used, documented pattern              | High — known to break across GHC/nixpkgs version bumps                                                      |
+| Risk to our deps (`network`, `async`, `stm`, `optparse-applicative`) | Already validated against real Windows GHC         | `network`'s Winsock FFI is exactly where these efforts have historically hit friction                       |
+| Template Haskell                                                     | Works natively (real Windows GHC)                  | Typically needs an emulation/exec server, more moving parts                                                 |
+
+### Decision
+
+Not worth pursuing now: it trades a working, low-maintenance pipeline for a
+more "correct-feeling" but historically fragile one, without removing the
+actual risk (Windows-specific FFI in `network`/`Win32`). Worth revisiting only
+once `ghc-toolchain` (Phase 2/3 above) matures enough to make cross-compiled
+GHC builds routine rather than a from-source debugging exercise.
+
+### Sources
+
+- [Improving GHC's configuration and cross-compilation with ghc-toolchain](https://well-typed.com/blog/2023/10/improving-ghc-configuration-and-cross-compilation-with-ghc-toolchain/) — Well-Typed
+- [GHC's Cross Compilation Pipeline](https://medium.com/@zw3rk/ghcs-cross-compilation-pipeline-ac88972466ec) — zw3rk
+- [GHC Backends (5.10) — LLVM code generator pipeline](https://ghc.gitlab.haskell.org/ghc/doc/users_guide/codegens.html) — GHC User's Guide
+- [How to use GHC's LLVM backend](https://minoki.github.io/posts/2025-01-06-ghc-llvm-backend.html) — Mizuki's Blog
+- [llvm for windows cross compiler — nixpkgs PR #59865](https://github.com/NixOS/nixpkgs/pull/59865)
 
 ## Sources and References
 
